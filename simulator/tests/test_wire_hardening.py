@@ -555,3 +555,68 @@ def test_cryst_distance_limit_preserves_usable_records(advertised_distance):
             assert routes == {}
     finally:
         node.close()
+
+
+def test_route_delta_requires_exact_state_and_preserves_other_routes():
+    with CppNetwork(seed=951, tick_ms=25) as net:
+        net.add_node(2)
+        node = net.nodes[2]
+        node.command("ENABLE_ROUTE_DELTAS")
+
+        def inject(frame):
+            _inject_when_receiving(net, 2, 1, 0, frame)
+
+        def delta(pid, base, version, destination, origin=7, distance=1):
+            return struct.pack("<BHBHIIHHB", 0, pid, 0x4A, origin, version,
+                               base, destination, 11, distance)
+
+        inject(delta(1, 10, 11, 6))
+        assert 6 not in net.routes(2)
+        inject(_cryst_records_frame(2, 7, 10, 0, 1, [(5, 11, 1)]))
+        inject(delta(3, 10, 11, 6, origin=6))
+        inject(delta(4, 10, 11, 6, distance=0))
+        inject(delta(5, 10, 11, 6)[:-1])
+        inject(delta(6, 11, 12, 6))
+        assert 6 not in net.routes(2)
+        inject(delta(7, 10, 11, 6))
+        inject(delta(8, 10, 11, 8))
+        inject(delta(9, 10, 12, 9))
+        assert net.routes(2) == {1: (1, 1), 5: (1, 2), 6: (1, 2)}
+        inject(_cryst_records_frame(10, 7, 13, 0, 1, [(7, 11, 1)]))
+        assert net.routes(2) == {1: (1, 1), 7: (1, 2)}
+
+
+def test_missed_delta_repaired_by_unicast():
+    class DropBroadcast(CppNetwork):
+        dropped = False
+        replayed = False
+
+        def _firmware_deliver(self, sender, receiver, receiver_epoch, wire_target, payload):
+            if (sender, receiver) == (2, 1) and payload[3:4] == b"\x4a":
+                if wire_target == 0:
+                    self.dropped = True
+                    return
+                self.replayed = True
+            super()._firmware_deliver(sender, receiver, receiver_epoch, wire_target, payload)
+
+    with DropBroadcast(seed=952, tick_ms=25) as net:
+        for i in (1, 2, 3):
+            net.add_node(i)
+        for i in (1, 2):
+            net.add_link(i, i + 1, latency_ms=0, jitter_ms=0)
+        net.run(60_000)
+        assert net.routes(1)[3] == (2, 2)
+        net.add_node(4)
+        net.add_link(3, 4, latency_ms=0, jitter_ms=0)
+        for node in net.nodes.values():
+            node.command("ENABLE_ROUTE_DELTAS")
+        net.run(120_000)
+        assert net.dropped and net.replayed
+        assert net.routes(1)[4] == (2, 3)
+
+        # A removal cannot be represented by this packet. The replacement
+        # snapshot must withdraw the lost destination and retain the others.
+        net.set_link(3, 4, False)
+        net.run(300_000)
+        assert 4 not in net.routes(1)
+        assert net.routes(1)[3] == (2, 2)

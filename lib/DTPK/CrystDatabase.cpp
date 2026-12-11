@@ -380,6 +380,23 @@ bool CrystDatabase::updateFromCrystPacket(uint16_t from,
     return rebuildCache();
 }
 
+#ifdef HOST_SIM
+bool CrystDatabase::updateFromDelta(uint16_t from, uint16_t origin,
+                                    const NeighborRecordV2 &record)
+{
+    // Reuse the normal snapshot validation and route selection. The database
+    // stores the usable part of each neighbor's advertisement, including
+    // candidates which are not the current best route.
+    std::vector<NeighborRecordV2> merged;
+    for (const auto &candidate : routesByNeighbor.at(from))
+        if (candidate.destination != from && candidate.destination != record.id)
+            merged.push_back({candidate.destination, candidate.sequence,
+                              candidate.neighborMetric});
+    merged.push_back(record);
+    return updateFromCrystPacket(from, origin, merged.data(), merged.size());
+}
+#endif
+
 bool CrystDatabase::removeNeighbor(uint16_t from)
 {
     auto it = routesByNeighbor.find(from);

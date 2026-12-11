@@ -426,8 +426,63 @@ void DTPK::parseCrystRequestPacket(
     // depend on another independently losable broadcast or its random delay.
     // Each chunk uses the existing LCMM ACK/retry path and same-target queued
     // responses are coalesced to the newest snapshot.
-    queueCrystSnapshot(sender, true);
+    uint32_t known = 0;
+#ifdef HOST_SIM
+    if (_routeDeltas && packet.dtpkSize == sizeof(CrystRepair))
+    {
+        const auto *repair = reinterpret_cast<const CrystRepair *>(request);
+        if (repair->knownOrigin == _originSequence)
+            known = repair->knownVersion;
+    }
+#endif
+    queueCrystSnapshot(sender, true, known);
 }
+
+#ifdef HOST_SIM
+void DTPK::parseRouteDelta(const ReceivedPacket &packet)
+{
+    if (!_routeDeltas || packet.dtpkSize != sizeof(CrystDelta))
+        return;
+    const auto &delta = *reinterpret_cast<const CrystDelta *>(packet.frame->data);
+    const auto &r = delta.record;
+    const uint16_t sender = packet.frame->mac.sender;
+    if (!delta.originSequence || !delta.routeVersion || !delta.baseVersion ||
+        !versionNewer(delta.routeVersion, delta.baseVersion) ||
+        !r.id || r.id == sender || !r.sequence || !r.distance ||
+        r.distance >= DTPK_ROUTE_INFINITY)
+        return;
+    noteHeard(sender);
+    const auto it = _neighborState.find(sender);
+    if (it != _neighborState.end())
+    {
+        const auto &state = it->second;
+        if (state.originSequence == delta.originSequence)
+        {
+            if (state.routeVersion && !versionNewer(delta.routeVersion, state.routeVersion))
+                return;
+            if (state.routeVersion == delta.baseVersion)
+            {
+                const bool changed = _crystDatabase.updateFromDelta(
+                    sender, delta.originSequence, r);
+                it->second.routeVersion = delta.routeVersion;
+                auto a = _crystAssemblies.find(sender);
+                if (a != _crystAssemblies.end() &&
+                    a->second.originSequence == delta.originSequence &&
+                    !versionNewer(a->second.routeVersion, delta.routeVersion))
+                    _crystAssemblies.erase(a);
+                if (changed)
+                    markRoutingChanged("cryst delta");
+                else
+                    processSequenceRequests();
+                return;
+            }
+        }
+        else if (!sequenceNewer(delta.originSequence, state.originSequence))
+            return;
+    }
+    sendCrystRequest(sender);
+}
+#endif
 
 void DTPK::parseCrystPacket(
     const ReceivedPacket &packet)
@@ -835,6 +890,11 @@ void DTPK::receivingDeamon()
     case HELLO:
         parseHelloPacket(packet);
         break;
+#ifdef HOST_SIM
+    case CRYST_DELTA:
+        parseRouteDelta(packet);
+        break;
+#endif
     case CRYST:
         parseCrystPacket(packet);
         break;

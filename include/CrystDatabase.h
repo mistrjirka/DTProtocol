@@ -47,6 +47,9 @@ public:
                                const NeighborRecordV2 *records,
                                size_t count);
 
+#ifdef HOST_SIM
+    bool updateFromDelta(uint16_t from, uint16_t origin, const NeighborRecordV2 &record);
+#endif
     bool removeNeighbor(uint16_t from);
 
     // Feasible distance is based on state this node actually advertises. Call

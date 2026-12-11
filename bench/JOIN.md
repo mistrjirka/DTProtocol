@@ -40,7 +40,7 @@ When a node learns a route it advertises a changed table. A peer with an older v
 
 One frame holds 46 route records. The 255-byte limit leaves 233 bytes after the 8-byte MAC, 3-byte LCMM and 11-byte snapshot headers. Each record costs 5 bytes. With complete routing, 48 total nodes means 47 other destinations, so snapshots split across two frames. In a separate ideal-start comparison the median incremental snapshot count went from 161 for 46 → 47 nodes to 414 for 47 → 48. Extra transmit time over 180 s rose from 171 to 312 radio-seconds. Only three seeds per size, so the exact jump can vary.
 
-**Recommendation.** Allow messages as soon as a usable route exists. A 15-second hold after startup pushed the 32-node median confirmation from 19.8 to 35.1 s for just one additional existing confirmation in minute 1 across five runs. The next protocol experiment should send just the changed route to neighbors that have the previous version, with a full snapshot on a version gap. Give the new peer a complete table. That optimization has not been implemented.
+**Recommendation.** Allow messages as soon as a usable route exists. A 15-second hold after startup pushed the 32-node median confirmation from 19.8 to 35.1 s for just one additional existing confirmation in minute 1 across five runs. The next protocol experiment should send just the changed route to neighbors that have the previous version, with a full snapshot on a version gap. Give the new peer a complete table. See the [follow-up simulation and results](DELTAS.md).
 
 ## Larger networks and recovery
 

@@ -353,6 +353,9 @@ int main() {
                           << stats.encodedBytes << ' '
                           << stats.estimatedAirtimeSavedMs << '\n';
                 done();
+            } else if (command == "ENABLE_ROUTE_DELTAS") {
+                DTPK::getInstance()->enableRouteDeltas();
+                done();
             } else if (command == "ROUTES_SEQ") {
                 uint64_t now = 0;
                 in >> now;

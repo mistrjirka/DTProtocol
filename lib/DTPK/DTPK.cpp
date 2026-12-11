@@ -103,6 +103,10 @@ bool DTPK::maySendDuringEndToEndWait(DTPKPacketType type)
     // Deferring one request is safe because the already-known active route and
     // SEQ_REQ/CRYST repair remain live; the queued request is coalesced and sent
     // immediately after the application transaction closes.
+#ifdef HOST_SIM
+    if (type == CRYST_DELTA)
+        return true;
+#endif
     return type == CRYST || type == HELLO || type == SEQ_REQ ||
            type == ACK || type == NACK_NOTFOUND ||
            type == DATA_FRAGMENT || type == FRAGMENT_STATUS ||

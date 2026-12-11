@@ -280,7 +280,86 @@ void DTPK::sendCrystPacket()
             static_cast<long>(CRYST_JITTER_MAX_MS + 1u)));
 }
 
-void DTPK::queueCrystSnapshot(uint16_t target, bool reliable)
+#ifdef HOST_SIM
+void DTPK::enableRouteDeltas()
+{
+    _broadcastRoutes = _crystDatabase.getListOfRoutesV2();
+    _broadcastBase = NeighborState{_originSequence, _routeVersion};
+    _replay = {};
+    _routeDeltas = true;
+}
+
+// Both vectors are sorted by destination. Withdrawals and multiple changes
+// deliberately use full snapshots. No per-neighbor copy of the table.
+static bool oneChange(const std::vector<NeighborRecordV2> &base,
+                      const std::vector<NeighborRecordV2> &routes,
+                      NeighborRecordV2 &changed)
+{
+    size_t i = 0;
+    bool found = false;
+    for (const auto &route : routes)
+    {
+        if (i < base.size() && base[i].id < route.id)
+            return false;
+        if (i < base.size() && base[i].id == route.id)
+        {
+            const auto &old = base[i++];
+            if (old.sequence == route.sequence && old.distance == route.distance)
+                continue;
+        }
+        if (found)
+            return false;
+        found = true;
+        changed = route;
+    }
+    return found && i == base.size();
+}
+
+bool DTPK::queueRouteDelta(const std::vector<NeighborRecordV2> &routes,
+                           uint16_t target, bool reliable, uint32_t knownVersion)
+{
+    const bool announce = target == BROADCAST;
+    CrystDelta delta{CRYST_DELTA, _originSequence, _routeVersion,
+                     _broadcastBase.routeVersion, {}};
+    bool usable = _broadcastBase.originSequence == _originSequence &&
+        versionNewer(_routeVersion, _broadcastBase.routeVersion) &&
+        oneChange(_broadcastRoutes, routes, delta.record) &&
+        // A directly attached newcomer needs the entire table immediately.
+        delta.record.distance > 1;
+    if (announce)
+    {
+        _broadcastBase = NeighborState{_originSequence, _routeVersion};
+        _broadcastRoutes = routes;
+        _replay = usable ? delta : CrystDelta{};
+    }
+    else
+    {
+        // A request can arrive before the jittered broadcast or after a loss.
+        if (!knownVersion)
+            return false;
+        if (!usable && _replay.originSequence == _originSequence &&
+            _replay.routeVersion == _routeVersion)
+        {
+            delta = _replay;
+            usable = true;
+        }
+        if (knownVersion != delta.baseVersion)
+            return false;
+    }
+    if (!usable || sizeof(delta) > DATASIZE_LCMM)
+        return false;
+    auto *packet = static_cast<CrystDelta *>(malloc(sizeof(delta)));
+    if (!packet)
+        return false;
+    *packet = delta;
+    addPacketToSendingQueue(reinterpret_cast<DTPKPacketUnknown *>(packet),
+                            sizeof(delta), target, 5000, 0, reliable, false,
+                            nullptr, reliable);
+    return true;
+}
+#endif
+
+void DTPK::queueCrystSnapshot(uint16_t target, bool reliable, uint32_t knownVersion)
 {
     // A newly generated state version supersedes all unsent chunks from older
     // CRYST snapshots. Preserve queued HELLO: liveness must not depend on a
@@ -289,7 +368,11 @@ void DTPK::queueCrystSnapshot(uint16_t target, bool reliable)
         _packetRequests.begin(),
         _packetRequests.end(),
         [target](DTPKPacketRequest &request) {
-            if (!request.packet || request.packet->type != CRYST ||
+            if (!request.packet || (request.packet->type != CRYST
+#ifdef HOST_SIM
+                && request.packet->type != CRYST_DELTA
+#endif
+                ) ||
                 request.target != target)
                 return false;
             free(request.packet);
@@ -321,6 +404,10 @@ void DTPK::queueCrystSnapshot(uint16_t target, bool reliable)
     if (chunkCountSize > MAX_CRYST_CHUNKS)
         return;
 
+#ifdef HOST_SIM
+    if (_routeDeltas && queueRouteDelta(routes, target, reliable, knownVersion))
+        return;
+#endif
     const uint16_t chunkCount = static_cast<uint16_t>(chunkCountSize);
 
     for (uint16_t chunk = 0; chunk < chunkCount; ++chunk)
@@ -399,19 +486,31 @@ void DTPK::sendCrystRequest(uint16_t neighbor)
             return;
     }
 
-    DTPKPacketCrystRequest *packet =
-        static_cast<DTPKPacketCrystRequest *>(
-            malloc(sizeof(DTPKPacketCrystRequest)));
+    size_t bytes = sizeof(DTPKPacketCrystRequest);
+#ifdef HOST_SIM
+    const auto known = _neighborState.find(neighbor);
+    if (_routeDeltas && known != _neighborState.end() && known->second.routeVersion)
+        bytes = sizeof(CrystRepair);
+#endif
+    auto *packet = static_cast<DTPKPacketCrystRequest *>(malloc(bytes));
     if (!packet)
         return;
 
+#ifdef HOST_SIM
+    if (bytes == sizeof(CrystRepair))
+    {
+        auto *repair = reinterpret_cast<CrystRepair *>(packet);
+        repair->knownOrigin = known->second.originSequence;
+        repair->knownVersion = known->second.routeVersion;
+    }
+#endif
     packet->type = CRYST_REQ;
     packet->originSequence = _originSequence;
     packet->routeVersion = _routeVersion;
 
     addPacketToSendingQueue(
         reinterpret_cast<DTPKPacketUnknown *>(packet),
-        sizeof(DTPKPacketCrystRequest),
+        bytes,
         neighbor,
         3000,
         static_cast<int32_t>(random(25, 501)),

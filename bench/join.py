@@ -76,8 +76,8 @@ def warm(net, n, kind, quiet, bootstrap):
 
 
 def measure(job):
-    n, kind, seed, scenario, tick, sense, binary, quiet, bootstrap, duration = job
-    row = dict(n=n, kind=kind, seed=seed, scenario=scenario, tick=tick, sense=sense, quiet=quiet, bootstrap=bootstrap, duration=duration)
+    n, kind, seed, scenario, tick, sense, binary, quiet, bootstrap, duration, delta = job
+    row = dict(n=n, kind=kind, seed=seed, scenario=scenario, tick=tick, sense=sense, quiet=quiet, bootstrap=bootstrap, duration=duration, delta=delta)
     with JoinNetwork(seed=seed, sf=8, binary=binary, tick_ms=tick,
                      radio_contention=True, sense=sense) as net:
         ok, state = warm(net, n, kind, quiet, bootstrap)
@@ -101,6 +101,15 @@ def measure(job):
                 for a, b, i in net.transmissions:
                     if b > start and i in peers:
                         net.nodes[new].command(f"CARRIER_UNTIL {int(b - start)}")
+        if delta:
+            # A node with only direct routes cannot save bytes on their
+            # announcement. Keep its original 7-byte repair requests too.
+            row["enabled"] = [
+                i for i in range(1, n + 1)
+                if any(hops > 1 for _, hops in net.routes(i).values())
+            ]
+            for i in row["enabled"]:
+                net.nodes[i].command("ENABLE_ROUTE_DELTAS")
         before_frames = net.frames_by_type.copy()
         before_air = net.airtime_by_type.copy()
         collisions = net.medium_metrics.collision_drops
@@ -163,6 +172,10 @@ def measure(job):
                         else:
                             background.append([issued, elapsed])
             observed = len(net.application_events)
+        links = edges(n, kind)
+        if joining:
+            links.extend((new, i) for i in peers)
+        row["final"] = audit_routes(net, n + int(joining), links)
         row.update(first=first, bg=background, late=late,
                    issued=sum(k[0] == 3 for k in issued_data),
                    frames=dict(net.frames_by_type - before_frames),
@@ -195,6 +208,7 @@ if __name__ == "__main__":
     p.add_argument("--workers", type=int, default=12)
     p.add_argument("--no-sense", action="store_true")
     p.add_argument("--quiet", action="store_true")
+    p.add_argument("--delta", action="store_true", help="enable experimental updates after warm-up")
     p.add_argument("--bootstrap", action="store_true")
     p.add_argument("--duration", type=int, choices=(180, 600), default=180)
     args = p.parse_args()
@@ -202,7 +216,7 @@ if __name__ == "__main__":
         p.error("Need 3 to 65534 existing nodes")
     if args.tick <= 0 or 500 % args.tick:
         p.error("Tick must divide the 500 ms polling interval")
-    jobs = [(n, k, seed, scenario, args.tick, not args.no_sense, args.binary, args.quiet, args.bootstrap, args.duration)
+    jobs = [(n, k, seed, scenario, args.tick, not args.no_sense, args.binary, args.quiet, args.bootstrap, args.duration, args.delta)
             for n, k, seed, scenario in itertools.product(args.sizes, args.kinds, args.seeds, args.scenarios)]
     with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
         for future in concurrent.futures.as_completed([pool.submit(measure, job) for job in jobs]):

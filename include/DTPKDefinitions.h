@@ -25,7 +25,10 @@ enum DTPKPacketType : uint8_t
     SEQ_REQ = DTPK_WIRE_VERSION | 0x06,
     DATA_FRAGMENT = DTPK_WIRE_VERSION | 0x07,
     FRAGMENT_STATUS = DTPK_WIRE_VERSION | 0x08,
-    FRAGMENT_QUERY = DTPK_WIRE_VERSION | 0x09
+    FRAGMENT_QUERY = DTPK_WIRE_VERSION | 0x09,
+#ifdef HOST_SIM
+    CRYST_DELTA = DTPK_WIRE_VERSION | 0x0A,
+#endif
 };
 
 enum DTPKPacketFlags : uint8_t
@@ -199,6 +202,26 @@ typedef struct __attribute__((packed))
     uint16_t originSequence;
     uint32_t routeVersion;
 } DTPKPacketCrystRequest;
+
+#ifdef HOST_SIM
+// Experimental one-record update and optional receiver digest for replay.
+struct __attribute__((packed)) CrystDelta
+{
+    DTPKPacketType type;
+    uint16_t originSequence;
+    uint32_t routeVersion;
+    uint32_t baseVersion;
+    NeighborRecordV2 record;
+};
+struct __attribute__((packed)) CrystRepair
+{
+    DTPKPacketCrystRequest request;
+    uint16_t knownOrigin;
+    uint32_t knownVersion;
+};
+static_assert(sizeof(CrystDelta) == 16 && sizeof(CrystRepair) == 13,
+              "unexpected experimental packet layout");
+#endif
 
 typedef struct __attribute__((packed))
 {

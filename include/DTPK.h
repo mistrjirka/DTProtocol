@@ -18,6 +18,9 @@
 class DTPK
 {
 public:
+#ifdef HOST_SIM
+    void enableRouteDeltas();
+#endif
     // The callback receives only the DTPK payload. The LCMM/MAC transport
     // prefix is intentionally hidden from applications.
     using PacketReceivedCallback =
@@ -495,10 +498,19 @@ private:
                                  bool priority = false,
                                  uint16_t failurePreviousHop = 0);
 
+#ifdef HOST_SIM
+    bool _routeDeltas = false;
+    NeighborState _broadcastBase;
+    std::vector<NeighborRecordV2> _broadcastRoutes;
+    CrystDelta _replay{};
+    bool queueRouteDelta(const std::vector<NeighborRecordV2> &routes,
+                         uint16_t target, bool reliable, uint32_t knownVersion);
+    void parseRouteDelta(const ReceivedPacket &packet);
+#endif
     void sendCrystPacket();
     void queueCrystSnapshot(
         uint16_t target = BROADCAST,
-        bool reliable = false);
+        bool reliable = false, uint32_t knownVersion = 0);
     void sendHello();
     void sendCrystRequest(uint16_t neighbor);
     void sendSeqRequest(uint16_t destination, uint16_t requestedSequence,
