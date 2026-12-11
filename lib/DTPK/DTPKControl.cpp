@@ -381,15 +381,18 @@ void DTPK::queueCrystSnapshot(uint16_t target, bool reliable, uint32_t knownVers
         });
     _packetRequests.erase(end, _packetRequests.end());
 
-    _routingStateDirty = _crystDatabase.noteAdvertisedRoutes() || _routingStateDirty;
+    // No new advertised bounds for an endpoint. Keep historical bounds
+    // intact, including those from a previous period as a relay.
+    if (!_mobileEndpoint)
+        _routingStateDirty = _crystDatabase.noteAdvertisedRoutes() || _routingStateDirty;
     if (_routingStateDirty && !persistRoutingState(_originSequence))
     {
         // Never put a safety bound on air until it survives a power failure.
         _crystRemaining = 1000;
         return;
     }
-    const std::vector<NeighborRecordV2> routes =
-        _crystDatabase.getListOfRoutesV2();
+    const std::vector<NeighborRecordV2> routes = _mobileEndpoint
+        ? std::vector<NeighborRecordV2>{} : _crystDatabase.getListOfRoutesV2();
 
     if (DATASIZE_LCMM <= sizeof(DTPKPacketCryst))
         return;
@@ -405,7 +408,7 @@ void DTPK::queueCrystSnapshot(uint16_t target, bool reliable, uint32_t knownVers
         return;
 
 #ifdef HOST_SIM
-    if (_routeDeltas && queueRouteDelta(routes, target, reliable, knownVersion))
+    if (!_mobileEndpoint && _routeDeltas && queueRouteDelta(routes, target, reliable, knownVersion))
         return;
 #endif
     const uint16_t chunkCount = static_cast<uint16_t>(chunkCountSize);

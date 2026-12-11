@@ -40,7 +40,8 @@ def distance(net, src, dst):
 def schedule(net, row):
     probes = Probes(net)
     frames = net.frames_by_type.copy()
-    tx = sum(net.airtime_by_type.values())
+    before_air = net.airtime_by_type.copy()
+    tx = sum(before_air.values())
     drops = net.medium_metrics.collision_drops
     # Fixed schedule. Rotate mobile access points with the seed, never the
     # workload. At every instant all layouts get the same send opportunities.
@@ -83,6 +84,8 @@ def schedule(net, row):
                 net.set_link(src, peer, up)
         if t in (700, 900) and row["layout"] != "static":
             net.set_node_up(relay, t == 900)
+            if t == 900 and row.get("repair"):
+                net.nodes[relay].command("REPAIR_EXPERIMENT " + str(row["repair"]))
             if t == 900 and row["delta"]:
                 net.nodes[relay].command("ENABLE_ROUTE_DELTAS")
         if queued and t <= 660 and 1 in net.routes(queued):
@@ -108,14 +111,15 @@ def schedule(net, row):
             entry = probes.send(src, 1, "fixed" if src == fixed else "mobile", timeout=60000)
         entry["physical"] = hops
     probes.advance(90000)
-    row.update(messages=probes.records,
+    row.update(airtime_ms={k: round(v, 2) for k, v in (net.airtime_by_type - before_air).items()},
+               messages=probes.records,
                frames=dict(net.frames_by_type - frames),
                tx_ms=round(sum(net.airtime_by_type.values()) - tx),
                collisions=net.medium_metrics.collision_drops - drops)
 
 
 def trial(job):
-    binary, layout, seed, delta, hold = job
+    binary, layout, seed, delta, hold, endpoint, repair = job
     parents = [5 + (i + seed - 91) % 4 for i in range(4)]
     n = 64 if layout in ("large", "static", "local") else 12
     if n == 64:
@@ -124,14 +128,22 @@ def trial(job):
     else:
         links = FIXED[layout] + list(zip(range(9, 13), parents))
     with JoinNetwork(seed=seed, sf=8, binary=binary, tick_ms=25, radio_contention=True) as net:
-        ok, audit = warm(net, n, "mixed", True, True, links)
+        mobile = [64, 40, 52, 60] if n == 64 else [9, 10, 11, 12]
+        ok, audit = warm(net, n, "mixed", True, True, links, mobile if endpoint else ())
+
         row = dict(seed=seed, delta=delta, layout=layout, parents=parents,
                    warm=ok, audit=audit, warm_s=net.now / 1000)
+        if endpoint:
+            row["endpoints"] = mobile
         # Keep slow or congested starts visible instead of selecting only successes.
         if delta:
             for i in range(1, n + 1):
                 if any(h > 1 for _, h in net.routes(i).values()):
                     net.nodes[i].command("ENABLE_ROUTE_DELTAS")
+        if repair:
+            row["repair"] = repair
+            for node in net.nodes.values():
+                node.command("REPAIR_EXPERIMENT " + str(repair))
         if hold:
             row["hold"] = True
         schedule(net, row)
@@ -145,9 +157,20 @@ if __name__ == "__main__":
     p.add_argument("--seeds", nargs="+", type=int, default=[91, 92, 93, 94])
     p.add_argument("--layouts", nargs="+", choices=list(FIXED) + ["large", "static", "local"], default=list(FIXED))
     p.add_argument("--hold", action="store_true", help="defer return message up to 60 s for a route")
+    p.add_argument("--endpoint", action="store_true", help="mobile stations advertise only themselves")
+    p.add_argument("--repair", nargs="+", type=int, choices=range(4), default=[0])
+    versions = p.add_mutually_exclusive_group()
+    versions.add_argument("--delta-only", action="store_true")
+    versions.add_argument("--full-only", action="store_true")
     args = p.parse_args()
-    jobs = [(args.binary, layout, seed, delta, args.hold)
-            for seed in args.seeds for layout in args.layouts for delta in ((True,) if args.hold else (True, False))]
+    modes = (True, False)
+    if args.full_only:
+        modes = (False,)
+    elif args.hold or args.delta_only:
+        modes = (True,)
+    jobs = [(args.binary, layout, seed, delta, args.hold, args.endpoint, repair)
+            for seed in args.seeds for layout in args.layouts for repair in args.repair
+            for delta in modes]
     with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
         for fut in concurrent.futures.as_completed([pool.submit(trial, j) for j in jobs]):
             print(json.dumps(fut.result()), flush=True)

@@ -663,9 +663,20 @@ void DTPK::parseSeqRequestPacket(
         return;
     }
 
-    if (request->hopLimit <= 1)
+    if (_mobileEndpoint || request->hopLimit <= 1)
         return;
 
+#ifdef HOST_SIM
+    const uint16_t repairDestination = request->destination;
+    if (_repairMode & 1)
+    {
+        const auto prev = _forwardedRepairs.find(repairDestination);
+        if (prev != _forwardedRepairs.end() &&
+            static_cast<uint32_t>(_currentTime - prev->second.when) < 5000 &&
+            !sequenceNewer(request->requestedSequence, prev->second.sequence))
+            return;
+    }
+#endif
     DTPKPacketSeqRequest *forwarded =
         static_cast<DTPKPacketSeqRequest *>(
             malloc(sizeof(DTPKPacketSeqRequest)));
@@ -687,6 +698,16 @@ void DTPK::parseSeqRequestPacket(
             request->destination,
             sender,
             nextHop);
+#ifdef HOST_SIM
+    if ((_repairMode & 2) && !directed &&
+        !(request->flags & DTPK_SEQ_REQ_FLOOD))
+    {
+        free(forwarded);
+        return;
+    }
+    if (_repairMode & 1)
+        _forwardedRepairs[repairDestination] = {request->requestedSequence, _currentTime};
+#endif
     if (!directed)
         forwarded->flags |= DTPK_SEQ_REQ_FLOOD;
 

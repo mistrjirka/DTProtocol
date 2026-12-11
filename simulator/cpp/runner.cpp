@@ -353,6 +353,16 @@ int main() {
                           << stats.encodedBytes << ' '
                           << stats.estimatedAirtimeSavedMs << '\n';
                 done();
+            } else if (command == "REPAIR_EXPERIMENT") {
+                int mode = 0;
+                in >> mode;
+                DTPK::getInstance()->setRepairExperiment(static_cast<uint8_t>(mode));
+                done();
+            } else if (command == "MOBILE_ENDPOINT") {
+                int enabled = 0;
+                in >> enabled;
+                DTPK::getInstance()->setMobileEndpoint(enabled != 0);
+                done();
             } else if (command == "ENABLE_ROUTE_DELTAS") {
                 DTPK::getInstance()->enableRouteDeltas();
                 done();

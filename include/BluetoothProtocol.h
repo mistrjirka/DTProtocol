@@ -10,6 +10,8 @@ static constexpr uint8_t BLE_MSG_TYPE_ACK = 0x02;
 static constexpr uint8_t BLE_MSG_TYPE_INBOUND = 0x03;
 static constexpr uint8_t BLE_MSG_TYPE_NEIGHBORS = 0x04;
 static constexpr uint8_t BLE_MSG_TYPE_INBOUND_FRAGMENT = 0x05;
+static constexpr uint8_t BLE_MSG_TYPE_ROLE = 0x06;
+static constexpr uint8_t BLE_MSG_TYPE_ROLE_STATUS = 0x07;
 
 static constexpr char WATCH_SERVICE_UUID[] =
     "4fafc201-1fb5-459e-8fcc-c5c9c331914b";

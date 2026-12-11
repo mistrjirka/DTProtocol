@@ -442,9 +442,46 @@ void DTPK::rememberSeqRequest(uint16_t originalSender, uint16_t id,
         (_recentSeqRequestNext + 1) % RECENT_SEQ_REQ_CACHE_SIZE;
 }
 
+void DTPK::setMobileEndpoint(bool enabled)
+{
+    if (_mobileEndpoint == enabled)
+        return;
+    _mobileEndpoint = enabled;
+    // Withdraw earlier advertisements even from an already queued repair.
+    // In-flight older snapshots are covered by normal version filtering.
+    auto end = std::remove_if(_packetRequests.begin(), _packetRequests.end(),
+        [](DTPKPacketRequest &r) {
+            if (!r.packet || (r.packet->type != CRYST && r.packet->type != HELLO
+#ifdef HOST_SIM
+                && r.packet->type != CRYST_DELTA
+#endif
+                ))
+                return false;
+            free(r.packet);
+            r.packet = nullptr;
+            return true;
+        });
+    _packetRequests.erase(end, _packetRequests.end());
+#ifdef HOST_SIM
+    _broadcastBase = {};
+    _broadcastRoutes.clear();
+    _replay = {};
+#endif
+    if (++_routeVersion == 0)
+        _routeVersion = 1;
+    sendCrystPacket();
+}
+
 void DTPK::markRoutingChanged(const char *reason)
 {
     (void)reason;
+    // An endpoint's advertised list is always empty. Local route changes
+    // must not generate new versions, otherwise peers request useless repairs.
+    if (_mobileEndpoint)
+    {
+        processSequenceRequests();
+        return;
+    }
     ++_routeVersion;
     if (_routeVersion == 0)
         _routeVersion = 1;

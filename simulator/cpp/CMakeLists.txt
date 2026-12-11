@@ -223,7 +223,7 @@ target_compile_definitions(dtprotocol_bluetooth_lifecycle_contract PRIVATE ARDUI
 target_compile_options(dtprotocol_bluetooth_lifecycle_contract PRIVATE
     -UNDEBUG -Wall -Wextra -Wconversion
 )
-foreach(scenario late-result coalesced-reconnect cleanup-contention old-admission offline-inbound default-mtu cccd large-routes route-refresh attribute-limit)
+foreach(scenario late-result coalesced-reconnect cleanup-contention old-admission offline-inbound default-mtu cccd large-routes route-refresh attribute-limit role)
     add_test(NAME bluetooth_lifecycle_${scenario}
         COMMAND dtprotocol_bluetooth_lifecycle_contract ${scenario})
 endforeach()

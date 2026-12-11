@@ -651,3 +651,23 @@ def test_delta_restart_and_partial_snapshot_interleaving():
         inject(_cryst_records_frame(7, 8, 4, 1, 2, [(10, 11, 2)]))
         inject(delta(8, 8, 1, 3, 6))
         assert net.routes(2) == {1: (1, 1), 9: (1, 2), 10: (1, 3)}
+
+
+def test_mobile_endpoint_withdraws_transit_and_can_return_to_relay():
+    with CppNetwork(seed=94_100, tick_ms=25) as net:
+        for i in (1, 2, 3):
+            net.add_node(i)
+        for i in (1, 3):
+            net.add_link(i, 2, latency_ms=0, jitter_ms=0)
+        def connected():
+            return 3 in net.routes(1) and 1 in net.routes(3)
+        assert _run_until(net, connected, 120_000)
+        net.nodes[2].command("MOBILE_ENDPOINT 1")
+        net.run(net.now + 90_000)
+        assert 3 not in net.routes(1) and 1 not in net.routes(3)
+        assert 1 in net.routes(2) and 3 in net.routes(2)
+        assert net.send(2, 1, b"here", timeout_ms=60_000, e2e_ack=True)
+        assert _run_until(net, lambda: _received_payloads(net, 1) == [b"here"]
+                          and any(ok == 1 for ok, _ in net.app_acks(2)), net.now + 90_000)
+        net.nodes[2].command("MOBILE_ENDPOINT 0")
+        assert _run_until(net, connected, net.now + 120_000)

@@ -174,3 +174,16 @@ python tools/dtpk_ble_client.py \
 
 The client validates frame lengths, reassembles application fragments and paged
 route snapshots, and waits for the DTProtocol end-to-end result.
+
+## Optional gateway role
+
+Write type `0x06` with a nonzero request ID, length 6 and one byte. Use 255 to
+read, 0 for stationary relay or 1 for mobile endpoint. Notification `0x07`
+echoes the request ID with length 6 and the applied value (0 or 1). The status
+confirms local configuration only. Route withdrawal takes time. A failed ACK
+or timeout means the role is unknown. A client must query again before editing.
+Old gateways may reject the query. Chat remains available.
+
+The role survives a phone disconnect. Reboot restores relay mode. Any client
+with gateway write access can change this setting. Use on trusted test devices.
+The switch does not change discovery intervals or the LoRa packet format.

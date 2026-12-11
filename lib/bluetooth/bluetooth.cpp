@@ -387,6 +387,26 @@ void Bluetooth::processPendingWrite()
     if (bytes.empty())
         return;
 
+    if (bytes[0] == BLE_MSG_TYPE_ROLE && bytes.size() == sizeof(BLEMessageHeader) + 1)
+    {
+        BLEMessageHeader header{};
+        memcpy(&header, bytes.data(), sizeof(header));
+        DTPK *node = DTPK::getInstance();
+        const uint8_t value = bytes.back();
+        if (!node || !header.messageId || header.length != bytes.size() ||
+            (value > 1 && value != 0xff))
+        {
+            sendAckMessage(header.messageId, false, 0);
+            return;
+        }
+        if (value != 0xff)
+            node->setMobileEndpoint(value == 1);
+        bytes[0] = BLE_MSG_TYPE_ROLE_STATUS;
+        bytes.back() = node->isMobileEndpoint() ? 1 : 0;
+        queueControlNotification(std::move(bytes), true);
+        return;
+    }
+
     BLEOutboundView view;
     if (!parseBLEOutboundMessage(
             bytes.data(), bytes.size(), DTPK::maximumMessageSize(), view))

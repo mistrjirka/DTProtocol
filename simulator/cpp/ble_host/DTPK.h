@@ -23,6 +23,9 @@ public:
         std::vector<uint8_t> bytes;
         DeliveryCallback done;
     };
+    bool endpoint = false;
+    void setMobileEndpoint(bool value) { endpoint = value; }
+    bool isMobileEndpoint() const { return endpoint; }
     std::vector<Sent> sent;
     std::vector<NeighborRecord> routes;
     PacketReceivedCallback received;

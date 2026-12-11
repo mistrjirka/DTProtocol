@@ -241,6 +241,27 @@ int main(int argc, char **argv) {
     else if (scenario == "large-routes") largeRouteSnapshotSurvivesPeriodicRefresh();
     else if (scenario == "route-refresh") routeRefreshKeepsLatestPendingUpdate();
     else if (scenario == "attribute-limit") highMtuRespectsAttributeMaximum();
+    else if (scenario == "role") {
+        connect();
+        auto check = [](uint8_t command, uint8_t expected) {
+            messages->notifications.clear();
+            messages->write({6, 42, 1, 6, 0, command});
+            tick();
+            assert(messages->notifications.size() == 1);
+            assert(messages->notifications.front() == std::vector<uint8_t>({7, 42, 1, 6, 0, expected}));
+        };
+        check(255, 0);
+        check(1, 1);
+        BLEDevice::server.disconnect();
+        connect();
+        check(255, 1);
+        messages->write({6, 43, 1, 6, 0, 3});
+        tick();
+        assert(acknowledgments().size() == 1 && !acknowledgments()[0].success);
+        check(255, 1);
+        check(0, 0);
+        assert(dtpk->sent.empty());
+    }
     else return 2;
     std::cout << "production BLE contract passed: " << scenario << '\n';
 }

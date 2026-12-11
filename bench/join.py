@@ -43,10 +43,12 @@ def attach(net, a, b):
         net.rx_dbm[i, j] = -55 - random.Random(net.seed * 100000 + i * 100 + j).randrange(14)
 
 
-def warm(net, n, kind, quiet, bootstrap, links=None):
+def warm(net, n, kind, quiet, bootstrap, links=None, endpoints=()):
     links = edges(n, kind) if links is None else links
     for i in range(1, n + 1):
         net.add_node(i, k_limit=20)
+    for i in endpoints:
+        net.nodes[i].command("MOBILE_ENDPOINT 1")
     for a, b in links:
         attach(net, a, b)
     if bootstrap:

@@ -20,6 +20,7 @@ class DTPK
 public:
 #ifdef HOST_SIM
     void enableRouteDeltas();
+    void setRepairExperiment(uint8_t mode) { _repairMode = mode; }
 #endif
     // The callback receives only the DTPK payload. The LCMM/MAC transport
     // prefix is intentionally hidden from applications.
@@ -112,6 +113,9 @@ public:
     void loop();
     std::vector<NeighborRecord> getNeighbours();
     bool getRouteDetails(uint16_t destination, RoutingRecord &result) const;
+    // Separate routing participation from the board's HELLO cadence hint.
+    void setMobileEndpoint(bool enabled);
+    bool isMobileEndpoint() const { return _mobileEndpoint; }
     bool isMobileHintEnabled() const { return _mobileHint; }
     const CompressionDiagnostics &getCompressionDiagnostics() const
     {
@@ -354,6 +358,7 @@ private:
     int32_t _helloRemaining;
     int32_t _maintenanceRemaining;
     bool _mobileHint;
+    bool _mobileEndpoint = false;
 
     std::vector<DTPKPacketRequest> _packetRequests;
     uint8_t _repairBurst = 0;
@@ -499,6 +504,11 @@ private:
                                  uint16_t failurePreviousHop = 0);
 
 #ifdef HOST_SIM
+    // Simulator-only ablation. Bit 0 coalesces forwarded requests across
+    // origins, bit 1 prevents relays from expanding a failed unicast to a flood.
+    struct ForwardedRepair { uint16_t sequence; uint32_t when; };
+    uint8_t _repairMode = 0;
+    std::unordered_map<uint16_t, ForwardedRepair> _forwardedRepairs;
     bool _routeDeltas = false;
     NeighborState _broadcastBase;
     std::vector<NeighborRecordV2> _broadcastRoutes;
