@@ -6,7 +6,9 @@
 
 DTPK *DTPK::dtpk = nullptr;
 
-bool DTPK::initialize(uint8_t KLimit, uint16_t originSequence, bool mobileHint)
+bool DTPK::initialize(uint8_t KLimit, uint16_t originSequence, bool mobileHint,
+                      PersistentStateWriter writer,
+                      const std::vector<NeighborRecordV2> &restoredFeasibility)
 {
     // KLimit belonged to the pre-v2 crystallization-session algorithm. Keep the
     // parameter for source compatibility, but v4 has no session window.
@@ -14,9 +16,53 @@ bool DTPK::initialize(uint8_t KLimit, uint16_t originSequence, bool mobileHint)
     MAC *mac = MAC::getInstance();
     if (!mac || !mac->isReady())
         return false;
-    if (!dtpk)
-        dtpk = new DTPK(originSequence, mobileHint);
-    return dtpk != nullptr;
+    if (dtpk)
+        return true;
+    if (writer && originSequence == 0)
+        return false;
+    DTPK *candidate = new DTPK(originSequence, mobileHint);
+    candidate->_stateWriter = std::move(writer);
+    if (!candidate->_crystDatabase.restoreFeasibilityState(restoredFeasibility) ||
+        !candidate->persistRoutingState(candidate->_originSequence))
+    {
+        delete candidate;
+        return false;
+    }
+    dtpk = candidate;
+    return true;
+}
+
+DTPKPersistentState DTPK::getPersistentState() const
+{
+    DTPKPersistentState state;
+    state.originSequence = _originSequence;
+    state.feasibility = _crystDatabase.getFeasibilityState();
+    return state;
+}
+
+bool DTPK::persistRoutingState(uint16_t sequence)
+{
+    if (!_stateWriter)
+    {
+        _routingStateDirty = false;
+        return true; // Volatile integrations cannot claim reboot loop freedom.
+    }
+    const uint32_t now = millis();
+    if (_persistenceRetryPending &&
+        static_cast<uint32_t>(now - _lastPersistenceFailure) < 1000u)
+        return false;
+    DTPKPersistentState state = getPersistentState();
+    state.originSequence = sequence;
+    if (!_stateWriter(state))
+    {
+        ++_persistenceFailures;
+        _lastPersistenceFailure = now;
+        _persistenceRetryPending = true;
+        return false;
+    }
+    _persistenceRetryPending = false;
+    _routingStateDirty = false;
+    return true;
 }
 
 DTPK *DTPK::getInstance()
@@ -145,6 +191,9 @@ void DTPK::applyPendingOriginSequence()
         return;
     }
     if (!canAdvanceOriginSequence())
+        return;
+
+    if (!persistRoutingState(_pendingOriginSequence))
         return;
 
     _originSequence = _pendingOriginSequence;

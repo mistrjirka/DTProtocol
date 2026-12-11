@@ -31,6 +31,12 @@ class Tx:
     target: int
     payload: bytes
 
+    @property
+    def is_link_ack(self) -> bool:
+        # TX payload starts with LCMM's type byte (include/lcmm.h).
+        # DTPK end-to-end acknowledgements remain ordinary LCMM DATA.
+        return bool(self.payload) and self.payload[0] == 4
+
 
 class CppNodeProcess:
     """One real DTProtocol firmware instance in one host process."""
@@ -49,6 +55,7 @@ class CppNodeProcess:
         bandwidth_hz: int = 125_000,
         coding_rate_denominator: int = 7,
         binary: Optional[str] = None,
+        persistent_state: bytes = b"",
     ):
         self.node_id = node_id
         self.seed = seed
@@ -76,7 +83,7 @@ class CppNodeProcess:
             f"INIT {node_id} {k_limit} {seed} {self.origin_sequence} "
             f"{duty:.9f} {initial_wait} {1 if self.mobile_hint else 0} "
             f"{int(sf)} {float(bandwidth_hz) / 1000.0:.6f} "
-            f"{int(coding_rate_denominator)}"
+            f"{int(coding_rate_denominator)} {persistent_state.hex() or chr(45)}"
         )
 
     @staticmethod
@@ -129,6 +136,22 @@ class CppNodeProcess:
                 raise RuntimeError("host runner error: " + " ".join(parts[1:]))
             else:
                 self.events.append((parts[0], tuple(parts[1:])))
+
+    def persistent_state(self) -> bytes:
+        before = len(self.events)
+        self.command("PERSISTENT_STATE")
+        for kind, values in reversed(self.events[before:]):
+            if kind == "PERSISTENT_STATE":
+                return bytes.fromhex(values[0])
+        raise RuntimeError("host runner did not return durable routing state")
+
+    def state_write_count(self) -> int:
+        before = len(self.events)
+        self.command("STATE_WRITES")
+        for kind, values in reversed(self.events[before:]):
+            if kind == "STATE_WRITES":
+                return int(values[0])
+        return 0
 
     def set_debug_echo(self, suffix: bytes | None) -> None:
         enabled = suffix is not None and len(suffix) > 0
@@ -327,6 +350,7 @@ class CppNetwork(EnvironmentKernel):
         self.nodes: Dict[int, CppNodeProcess] = {}
         self._node_config: Dict[int, Tuple[int, int, bool]] = {}
         self._node_origin_sequence: Dict[int, int] = {}
+        self._node_persistent_state: Dict[int, bytes] = {}
         self._ticks_scheduled_until = 0.0
 
     @staticmethod
@@ -403,6 +427,11 @@ class CppNetwork(EnvironmentKernel):
     def _on_environment_node_down(self, node_id: int) -> None:
         node = self.nodes.get(node_id)
         if node:
+            # Read the already committed emulated NVRAM. Do not checkpoint
+            # volatile routing state at power loss, which would hide bugs.
+            stored = node.persistent_state()
+            self._node_persistent_state[node_id] = stored
+            self._node_origin_sequence[node_id] = int.from_bytes(stored[6:8], "little")
             node.close()
 
     def _on_environment_node_up(self, node_id: int) -> None:
@@ -429,11 +458,21 @@ class CppNetwork(EnvironmentKernel):
             bandwidth_hz=self.bandwidth_hz,
             coding_rate_denominator=self.cr_den,
             binary=self.binary,
+            persistent_state=self._node_persistent_state.get(node_id, b""),
         )
 
     def _handle_txs(self, sender: int, txs: List[Tx], at: float) -> None:
         for tx in txs:
             self._start_tx(sender, tx, at)
+
+    def _resume_deferred_tx(
+        self, sender: int, tx: Tx, at: float, sender_epoch: int
+    ) -> None:
+        # A reboot destroys pending MCU work, but not regulatory RF history.
+        if (not self.node_up.get(sender, False)
+                or self.node_epoch.get(sender, 0) != sender_epoch):
+            return
+        self._start_tx(sender, tx, at)
 
     def _start_tx(self, sender: int, tx: Tx, at: float) -> None:
         if not self.node_up.get(sender, False):
@@ -448,10 +487,11 @@ class CppNetwork(EnvironmentKernel):
             self.note_regulatory_deferral(sender)
             self.schedule_at(
                 at + wait,
-                self._start_tx,
+                self._resume_deferred_tx,
                 sender,
                 tx,
                 at + wait,
+                self.node_epoch.get(sender, 0),
                 priority=self.RADIO_PRIORITY,
             )
             return
@@ -480,7 +520,7 @@ class CppNetwork(EnvironmentKernel):
             link = self.get_link(sender, receiver)
             assert link is not None
             sender_ep, receiver_ep, link_ep = self.capture_frame_epochs(sender, receiver)
-            if self.sample_link_loss(sender, receiver):
+            if self.sample_link_loss(sender, receiver, ack=tx.is_link_ack):
                 self.rf_metrics.rf_loss_drops += 1
                 continue
 

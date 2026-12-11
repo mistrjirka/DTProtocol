@@ -62,6 +62,18 @@ private:
     friend class DTPKBLEServerCallbacks;
     friend class DTPKBLEMessageCallbacks;
 
+    struct PendingWrite
+    {
+        uint32_t connectionState;
+        std::vector<uint8_t> bytes;
+    };
+
+    struct PendingWriteError
+    {
+        uint32_t connectionState;
+        uint16_t messageId;
+    };
+
     struct PendingInbound
     {
         uint16_t messageId = 0;
@@ -95,15 +107,18 @@ private:
     uint32_t lastNotificationAt = 0;
     uint16_t messageCounter = 0;
     DTPK::PacketReceivedCallback dtpkCallback;
-    std::atomic<bool> desiredConnected{false};
-    std::atomic<bool> connectionStateDirty{false};
+    // Bit 0 is connected. Upper bits advance on every connect/disconnect event,
+    // so a disconnect/reconnect pair cannot collapse into an unchanged bool.
+    std::atomic<uint32_t> connectionState{0};
+    uint32_t appliedConnectionState = 0;
+    bool callbackCleanupPending = false;
     std::atomic<bool> neighborsUpdateRequested{false};
     std::atomic<uint32_t> droppedWrites{0};
     std::atomic<uint32_t> droppedInboundMessages{0};
     std::atomic<uint32_t> droppedControlNotifications{0};
     SemaphoreHandle_t callbackMutex = nullptr;
-    std::deque<std::vector<uint8_t>> pendingWrites;
-    std::deque<uint16_t> pendingWriteErrors;
+    std::deque<PendingWrite> pendingWrites;
+    std::deque<PendingWriteError> pendingWriteErrors;
     std::deque<std::vector<uint8_t>> controlNotifications;
     std::deque<PendingInbound> inboundNotifications;
     PendingNeighbors pendingNeighbors;
@@ -114,6 +129,7 @@ private:
     void handleWrite(const std::string &value);
     void handleDTPKPacket(DTPKPacketGeneric *packet, uint16_t size);
     void applyConnectionState();
+    bool isCurrentConnection(uint32_t state) const;
     void processPendingWrite();
     void periodicNeighborUpdate();
     void prepareNeighborsUpdate();

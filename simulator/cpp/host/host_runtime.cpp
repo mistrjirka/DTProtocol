@@ -20,6 +20,7 @@ std::mt19937_64 g_rng(1);
 std::deque<hostsim::TxFrame> g_tx_queue;
 uint64_t g_next_tx_token = 1;
 uint8_t g_next_send_result = MAC_SEND_OK;
+uint32_t g_next_send_elapsed_ms = 0;
 uint64_t g_forced_wait_until_ms = 0;
 float g_duty_cycle_percent = 0.0f;
 uint64_t g_duty_until_ms = 0;
@@ -84,6 +85,8 @@ uint8_t MAC::sendData(uint16_t target, unsigned char *data,
     if (g_duty_cycle_percent > 0.0f && g_duty_until_ms > g_now_ms)
         return MAC_SEND_DUTY_CYCLE;
 
+    g_now_ms += g_next_send_elapsed_ms;
+    g_next_send_elapsed_ms = 0;
     active_tx_token_ = hostsim::enqueue_tx(target, data, size);
     state_ = SENDING;
 
@@ -204,6 +207,7 @@ void reset(uint16_t, uint64_t seed) {
     g_tx_queue.clear();
     g_next_tx_token = 1;
     g_next_send_result = MAC_SEND_OK;
+    g_next_send_elapsed_ms = 0;
     g_forced_wait_until_ms = 0;
     g_duty_cycle_percent = 0.0f;
     g_duty_until_ms = 0;
@@ -236,6 +240,10 @@ void set_phy(uint8_t spreading_factor, float bandwidth_khz,
 void set_next_send_result(uint8_t result, uint32_t wait_ms) {
     g_next_send_result = result;
     g_forced_wait_until_ms = g_now_ms + wait_ms;
+}
+
+void set_next_send_elapsed_ms(uint32_t elapsed_ms) {
+    g_next_send_elapsed_ms = elapsed_ms;
 }
 
 uint64_t enqueue_tx(uint16_t target, const unsigned char *data, uint8_t size) {

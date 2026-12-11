@@ -389,8 +389,9 @@ bool CrystDatabase::removeNeighbor(uint16_t from)
     return rebuildCache();
 }
 
-void CrystDatabase::noteAdvertisedRoutes()
+bool CrystDatabase::noteAdvertisedRoutes()
 {
+    bool changed = false;
     for (const auto &entry : routeCache)
     {
         const uint16_t destination = entry.first;
@@ -402,13 +403,51 @@ void CrystDatabase::noteAdvertisedRoutes()
         if (state == feasibility.end() || sequenceNewer(route.sequence, state->second.sequence))
         {
             feasibility[destination] = {route.sequence, route.distance};
+            changed = true;
         }
         else if (route.sequence == state->second.sequence &&
                  route.distance < state->second.feasibleDistance)
         {
             state->second.feasibleDistance = route.distance;
+            changed = true;
         }
     }
+    return changed;
+}
+
+std::vector<NeighborRecordV2> CrystDatabase::getFeasibilityState() const
+{
+    std::vector<NeighborRecordV2> records;
+    records.reserve(feasibility.size());
+    for (const auto &entry : feasibility)
+        records.push_back({entry.first, entry.second.sequence,
+                           entry.second.feasibleDistance});
+    std::sort(records.begin(), records.end(),
+              [](const NeighborRecordV2 &a, const NeighborRecordV2 &b) {
+                  return a.id < b.id;
+              });
+    return records;
+}
+
+bool CrystDatabase::restoreFeasibilityState(
+    const std::vector<NeighborRecordV2> &records)
+{
+    // Restore only at startup. Live candidates must never lose safety history.
+    if (!routesByNeighbor.empty() || !routeCache.empty() || !feasibility.empty())
+        return false;
+    uint16_t previous = 0;
+    for (const NeighborRecordV2 &record : records)
+    {
+        if (record.id <= previous || record.id == myId ||
+            record.sequence == 0 || record.distance == 0 ||
+            record.distance >= DTPK_ROUTE_INFINITY)
+            return false;
+        previous = record.id;
+    }
+    for (const NeighborRecordV2 &record : records)
+        feasibility.emplace(record.id, FeasibilityRecord{
+            record.sequence, record.distance});
+    return true;
 }
 
 std::vector<NeighborRecordV2> CrystDatabase::getListOfRoutesV2() const

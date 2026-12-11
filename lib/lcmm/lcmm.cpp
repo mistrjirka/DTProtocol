@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 LCMM *LCMM::lcmm = nullptr;
 uint16_t LCMM::packetId = 1;
@@ -35,6 +36,16 @@ uint32_t retryJitterMs()
   // other relays. This is a wait extension, not a consumed RF attempt.
   return 25u + (MAC::getInstance()->random() % 226u);
 }
+
+namespace
+{
+int waitAfterSubmission(int timeout, uint32_t started, uint32_t finished)
+{
+  const uint64_t budget = static_cast<uint64_t>(timeout) + retryJitterMs();
+  const uint32_t elapsed = finished - started;
+  return elapsed >= budget ? 1 : clampTimeoutToInt(budget - elapsed);
+}
+} // namespace
 
 void dummyFunction()
 {
@@ -90,6 +101,17 @@ void LCMM::clearSendingPacket()
   LCMM::ackWaitingSingle.callback = NULL;
   LCMM::waitingForACKSingle = false;
   LCMM::sending = false;
+}
+
+void LCMM::completeSendingPacket(bool success)
+{
+  // Release the completed transaction before application code can start the
+  // next one. Moving the callback also keeps it alive if that code replaces it.
+  AcknowledgmentCallback callback = std::move(ackWaitingSingle.callback);
+  const uint16_t id = ackWaitingSingle.id;
+  clearSendingPacket();
+  if (callback)
+    callback(id, success);
 }
 
 void LCMM::handleDataNoACK(LCMMPacketDataReceive *packet, uint16_t size)
@@ -156,21 +178,17 @@ void LCMM::handleDataACK(LCMMPacketDataReceive *packet, uint16_t size)
 
 void LCMM::handleACK(LCMMPacketResponseReceive *packet, uint16_t size)
 {
-  if (size < sizeof(LCMMPacketResponseReceive) + sizeof(uint16_t))
+  // This implementation emits one ID per ACK. Reject a trailing partial ID
+  // instead of accepting it after integer division rounds the length down.
+  if (size != sizeof(LCMMPacketResponseReceive) + sizeof(uint16_t) ||
+      packet->mac.target != MAC::getInstance()->getId())
     return;
 
-  const size_t payloadBytes = size - sizeof(LCMMPacketResponseReceive);
-  const size_t numOfAcknowledgedPackets = payloadBytes / sizeof(uint16_t);
-
   if (waitingForACKSingle &&
-      numOfAcknowledgedPackets == 1 &&
       ackWaitingSingle.id == packet->packetIds[0] &&
       ackWaitingSingle.target == packet->mac.sender)
   {
-    if (ackWaitingSingle.callback)
-      ackWaitingSingle.callback(ackWaitingSingle.id, true);
-
-    this->clearSendingPacket();
+    completeSendingPacket(true);
   }
 }
 
@@ -190,15 +208,17 @@ bool LCMM::timeoutHandler()
   {
     const uint32_t currTime = millis();
     const uint32_t elapsed = currTime - LCMM::getInstance()->lastTick;
-    LCMM::ackWaitingSingle.timeLeft -= static_cast<int>(elapsed);
+    LCMM::ackWaitingSingle.timeLeft =
+        elapsed >= static_cast<uint32_t>(
+                       std::max(LCMM::ackWaitingSingle.timeLeft, 0))
+            ? 0
+            : LCMM::ackWaitingSingle.timeLeft - static_cast<int>(elapsed);
 
     if (LCMM::ackWaitingSingle.timeLeft <= 0)
     {
       if (--LCMM::ackWaitingSingle.attemptsLeft <= 0)
       {
-        if (LCMM::ackWaitingSingle.callback)
-          LCMM::ackWaitingSingle.callback(LCMM::ackWaitingSingle.id, false);
-        LCMM::getInstance()->clearSendingPacket();
+        LCMM::getInstance()->completeSendingPacket(false);
         return false;
       }
 
@@ -213,10 +233,8 @@ bool LCMM::timeoutHandler()
 
       if (result == MAC_SEND_OK)
       {
-        LCMM::ackWaitingSingle.timeLeft =
-            LCMM::ackWaitingSingle.timeout +
-            static_cast<int>(retryJitterMs()) +
-            static_cast<int>(timeBeforeSending - timeAfterSending);
+        LCMM::ackWaitingSingle.timeLeft = waitAfterSubmission(
+            LCMM::ackWaitingSingle.timeout, timeBeforeSending, timeAfterSending);
       }
       else if (transientMacFailure(result))
       {
@@ -231,13 +249,13 @@ bool LCMM::timeoutHandler()
       {
         // Allocation/config/radio errors are not carrier contention. Retrying
         // forever hides a real hardware fault and can permanently wedge LCMM.
-        if (LCMM::ackWaitingSingle.callback)
-          LCMM::ackWaitingSingle.callback(LCMM::ackWaitingSingle.id, false);
-        LCMM::getInstance()->clearSendingPacket();
+        LCMM::getInstance()->completeSendingPacket(false);
         return false;
       }
     }
-    LCMM::getInstance()->lastTick = currTime;
+    // Submission time was already deducted above. Start the next interval
+    // after synchronous carrier sensing so it is not counted twice.
+    LCMM::getInstance()->lastTick = millis();
   }
   return true;
 }
@@ -273,13 +291,13 @@ void LCMM::loop()
 
 void LCMM::noAckTransmitDone()
 {
+  AcknowledgmentCallback callback = std::move(noAckAcknowledgmentCallback);
+  const uint16_t id = noAckId;
+  noAckId = 0;
   LCMM::sending = false;
-  if (LCMM::noAckAcknowledgmentCallback)
-  {
-    LCMM::noAckAcknowledgmentCallback(LCMM::noAckId, true);
-    LCMM::noAckAcknowledgmentCallback = nullptr;
-  }
   MAC::getInstance()->setTransmitDone(dummyFunction);
+  if (callback)
+    callback(id, true);
 }
 
 uint16_t LCMM::sendPacketSingle(bool needACK, uint16_t target,
@@ -412,16 +430,8 @@ LCMM::ACKWaitingSingle LCMM::prepareAckWaitingSingle(
   callbackStruct.packet = packet;
   callbackStruct.attemptsLeft = attemptsLeft;
 
-  const int64_t elapsedInsideSend =
-      static_cast<int64_t>(timeAfterSending) - static_cast<int64_t>(timeBeforeSending);
-  const int64_t initialTime =
-      static_cast<int64_t>(timeout) +
-      static_cast<int64_t>(exchangeAirtimeMs) +
-      static_cast<int64_t>(retryJitterMs()) - elapsedInsideSend;
-  callbackStruct.timeLeft =
-      initialTime <= 1
-          ? 1
-          : clampTimeoutToInt(static_cast<uint64_t>(initialTime));
+  callbackStruct.timeLeft = waitAfterSubmission(
+      callbackStruct.timeout, timeBeforeSending, timeAfterSending);
   callbackStruct.target = target;
   callbackStruct.size = size;
   return callbackStruct;

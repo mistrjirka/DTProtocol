@@ -5,8 +5,10 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
+#include <limits>
 
-int main() {
+int main(int argc, char **argv) {
     hostsim::reset(1, 123);
     MAC::initialize(1);
 
@@ -152,6 +154,149 @@ int main() {
         assert(!callbackSuccess);
         assert(LCMM::getInstance()->getLastSendResult() == MAC_SEND_TOO_LARGE);
         assert(!LCMM::getInstance()->isSending());
+    }
+
+
+    const auto runCase = [argc, argv](const char *name) {
+        return argc == 1 || std::strcmp(argv[1], name) == 0;
+    };
+    const auto ackBytes = [](uint16_t packetId) {
+        return std::vector<uint8_t>{PACKET_TYPE_ACK,
+            static_cast<uint8_t>(packetId),
+            static_cast<uint8_t>(packetId >> 8u)};
+    };
+
+    if (runCase("ack-shape")) {
+        hostsim::reset(1, 123);
+        int callbacks = 0;
+        const uint16_t sent = lcmm->sendPacketSingle(
+            true, 2, payload, sizeof(payload),
+            [&](uint16_t, bool success) { assert(success); ++callbacks; },
+            100, 1);
+        assert(sent != 0 && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        auto malformed = ackBytes(sent);
+        malformed.push_back(0x55);
+        assert(hostsim::inject_frame(2, 1, malformed));
+        assert(callbacks == 0 && lcmm->isSending());
+        assert(hostsim::inject_frame(2, 1, ackBytes(sent)));
+        assert(callbacks == 1 && !lcmm->isSending());
+    }
+
+    if (runCase("ack-chain")) {
+        hostsim::reset(1, 123);
+        uint16_t chainedId = 0;
+        int callbacks = 0;
+        const uint16_t sent = lcmm->sendPacketSingle(
+            true, 2, payload, sizeof(payload),
+            [&](uint16_t, bool success) {
+                assert(success);
+                ++callbacks;
+                chainedId = lcmm->sendPacketSingle(
+                    false, 2, payload, sizeof(payload),
+                    [&](uint16_t, bool ok) { assert(ok); ++callbacks; });
+            }, 100, 1);
+        assert(sent != 0 && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        assert(hostsim::inject_frame(2, 1, ackBytes(sent)));
+        assert(chainedId != 0 && callbacks == 1);
+        assert(hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        assert(callbacks == 2 && !lcmm->isSending());
+    }
+
+    if (runCase("noack-chain")) {
+        hostsim::reset(1, 123);
+        uint16_t chainedId = 0;
+        int callbacks = 0;
+        const uint16_t sent = lcmm->sendPacketSingle(
+            false, 2, payload, sizeof(payload),
+            [&](uint16_t, bool success) {
+                assert(success);
+                ++callbacks;
+                chainedId = lcmm->sendPacketSingle(
+                    false, 2, payload, sizeof(payload),
+                    [&](uint16_t, bool ok) { assert(ok); ++callbacks; });
+            });
+        assert(sent != 0 && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        assert(chainedId != 0 && callbacks == 1);
+        assert(hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        assert(callbacks == 2 && !lcmm->isSending());
+    }
+
+    if (runCase("timeout-chain")) {
+        hostsim::reset(1, 123);
+        uint16_t chainedId = 0;
+        int callbacks = 0;
+        const uint16_t sent = lcmm->sendPacketSingle(
+            true, 2, payload, sizeof(payload),
+            [&](uint16_t, bool success) {
+                assert(!success);
+                ++callbacks;
+                chainedId = lcmm->sendPacketSingle(
+                    false, 2, payload, sizeof(payload),
+                    [&](uint16_t, bool ok) { assert(ok); ++callbacks; });
+            }, 100, 1);
+        assert(sent != 0 && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        hostsim::set_time_ms(10000);
+        lcmm->loop();
+        assert(chainedId != 0 && callbacks == 1);
+        assert(hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        assert(callbacks == 2 && !lcmm->isSending());
+    }
+
+    if (runCase("large-timeout")) {
+        hostsim::reset(1, 123);
+        int callbacks = 0;
+        const uint16_t sent = lcmm->sendPacketSingle(
+            true, 2, payload, sizeof(payload),
+            [&](uint16_t, bool success) { assert(success); ++callbacks; },
+            UINT32_MAX, 2);
+        assert(sent != 0 && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        hostsim::set_time_ms(static_cast<uint32_t>(std::numeric_limits<int>::max()));
+        lcmm->loop();
+        assert(callbacks == 0 && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        hostsim::set_time_ms(static_cast<uint64_t>(std::numeric_limits<int>::max()) + 1000u);
+        lcmm->loop();
+        assert(callbacks == 0 && lcmm->isSending());
+        assert(hostsim::inject_frame(2, 1, ackBytes(sent)));
+        assert(callbacks == 1 && !lcmm->isSending());
+    }
+
+    if (runCase("send-clock-wrap")) {
+        hostsim::reset(1, 123);
+        hostsim::set_time_ms(0xfffffff0ULL);
+        hostsim::set_next_send_elapsed_ms(32);
+        int callbacks = 0;
+        const uint16_t sent = lcmm->sendPacketSingle(
+            true, 2, payload, sizeof(payload),
+            [&](uint16_t, bool success) { assert(!success); ++callbacks; },
+            100, 1);
+        assert(sent != 0 && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        hostsim::set_time_ms(0x100000000ULL + 10000u);
+        lcmm->loop();
+        assert(callbacks == 1 && !lcmm->isSending());
+    }
+
+    if (runCase("long-loop-gap")) {
+        hostsim::reset(1, 123);
+        int callbacks = 0;
+        const uint16_t sent = lcmm->sendPacketSingle(
+            true, 2, payload, sizeof(payload),
+            [&](uint16_t, bool success) { assert(!success); ++callbacks; },
+            100, 1);
+        assert(sent != 0 && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        hostsim::set_time_ms(3000000000ULL);
+        lcmm->loop();
+        assert(callbacks == 1 && !lcmm->isSending());
     }
 
     return 0;

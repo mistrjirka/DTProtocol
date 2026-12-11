@@ -51,7 +51,9 @@ public:
 
     // Feasible distance is based on state this node actually advertises. Call
     // immediately before serialising a route-state snapshot.
-    void noteAdvertisedRoutes();
+    bool noteAdvertisedRoutes();
+    std::vector<NeighborRecordV2> getFeasibilityState() const;
+    bool restoreFeasibilityState(const std::vector<NeighborRecordV2> &records);
 
     std::vector<NeighborRecordV2> getListOfRoutesV2() const;
 

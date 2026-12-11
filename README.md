@@ -17,15 +17,20 @@ LoRa airtime.
 The animation source and reproducible ManimGL render script are in
 [`docs/video/`](docs/video/README.md).
 
+The [device-readiness audit](docs/audit/README.md) records the current fixes,
+[TLA+ checks](formal/README.md), measured synchronization/bandwidth, and
+[Linux/IP adaptation study](docs/audit/IP_ADAPTATION.md).
+
 ## Quick start
 
 ### PlatformIO
 
-Use the repository directly as a library dependency:
+For this review, use the audit branch as the library dependency. These changes
+are not yet merged into `protocol-v2`:
 
 ```ini
 lib_deps =
-    https://github.com/mistrjirka/DTProtocol.git#protocol-v2
+    https://github.com/mistrjirka/DTProtocol.git#audit/device-readiness-20261211
 ```
 
 `library.json` pins RadioLib 6.6.0 for the current firmware integration.
@@ -37,6 +42,13 @@ initialize MAC and DTPK:
 
 ```cpp
 #include <DTPK.h>
+
+// Board adapter: validate saved history, advance the last durable source
+// generation for this boot, and commit before allowing radio traffic.
+DTPKPersistentState savedState;
+if (!loadProtocolState(savedState)) {
+    return; // Keep the radio offline. Follow the board recovery procedure.
+}
 
 if (!MAC::initialize(
         radio,
@@ -53,15 +65,24 @@ if (!MAC::initialize(
 
 if (!DTPK::initialize(
         20,
-        persistentBootSequence,
-        isMobileDevice)) {
+        savedState.originSequence,
+        isMobileDevice,
+        persistProtocolState,
+        savedState.feasibility)) {
     // Protocol initialization failed.
 }
 ```
 
-`persistentBootSequence` must be nonzero and must change after every real reboot.
-It is part of the replay identity, so reusing it can make a new packet look like
-an old packet from a previous boot.
+`loadProtocolState` and `persistProtocolState` are board storage adapters, not
+library functions. See the audited Picopod implementations linked in the audit.
+The writer returns true only after the supplied state is durable. It must store
+runtime generation advances as well as advertised route bounds. A boot counter
+alone cannot preserve the routing invariant.
+
+The optional writer keeps legacy integrations source-compatible, but omitting it
+cannot provide restart loop freedom. The first migration from volatile history
+requires a coordinated restart of the entire routing domain. Read the
+[storage contract and limitations](formal/README.md#storage-contract).
 
 Exactly one owner should service the protocol loop:
 
@@ -100,7 +121,7 @@ uint16_t packetId = DTPK::getInstance()->sendPacket(
     42,                         // destination node ID
     payload,
     sizeof(payload) - 1,
-    60000,                      // application timeout, ms
+    60000,                      // requested timeout; multipart may extend it
     true,                       // request end-to-end ACK
     [](uint8_t success, uint16_t elapsedMs) {
         // success == 1 means the final destination accepted the message.

@@ -13,7 +13,8 @@ to a phone without exposing MAC or LCMM framing.
 
 Both notifying characteristics include a Client Characteristic Configuration
 Descriptor (`0x2902`). The server requests ATT MTU 247 but sizes every outgoing
-frame from the peer MTU actually recorded for the connection. Until negotiation,
+frame from the peer MTU actually recorded for the connection, capped at the
+512-byte GATT attribute limit. Until negotiation,
 it uses the Bluetooth default MTU 23 and therefore a 20-byte notification value.
 
 All multi-byte integers below are little-endian. Every message starts with:
@@ -79,7 +80,7 @@ u16 payload_offset
 u8  payload_chunk[]
 ```
 
-Chunks are generated just before transmission using `peer_mtu - 3`, not queued
+Chunks are generated just before transmission using `min(peer_mtu - 3, 512)`, not queued
 as a burst sized for a hoped-for MTU. One notification is submitted every 30 ms
 to avoid unbounded Bluedroid backlog. The client reassembles by
 `(sender_node_id, message_id)` and places each chunk at `payload_offset`.
@@ -99,7 +100,55 @@ repeat included_count times:
 Every page fits the actual peer MTU. At the default MTU 23, two routes fit per
 page; at MTU 247, 58 fit. The separate route-count characteristic contains the
 same complete count. A page beginning at index zero replaces the client's old
-snapshot.
+snapshot. An in-progress snapshot runs to completion before a new table is
+captured. Periodic updates and route changes set a pending-refresh flag; after
+completion the next snapshot contains the latest table, not intermediate tables.
+This prevents the five-second refresh timer from restarting large snapshots
+before their final pages can be sent.
+
+## Transfer deadlines
+
+The gateway passes **60,000 ms as the requested timeout** to
+`DTPK::sendPacket()`. The multipart path already increases this value using the
+fragment count and route length. With the current constants in `DTPK.h`, its
+minimum is:
+
+```text
+minimum_ms = 20,000
+           + (fragment_count + 1) * 20,000
+           + (2 * max(route_hops, 1) + 1) * 10,000
+
+effective_ms = min(INT32_MAX, max(requested_ms, minimum_ms))
+```
+
+The fragment count follows the transmitted representation after any automatic
+compression. For example, 4096 uncompressed bytes use 18 fragments. Over three
+hops the minimum is **470,000 ms**, even though the gateway requests 60,000 ms.
+The 60-second argument is therefore not a hard deadline for that transfer.
+
+The original short observation of these benchmark cases ended after 70.1 s
+without an end-to-end result. That observation did not establish failure. See
+[`docs/audit/MEASUREMENTS.md`](docs/audit/MEASUREMENTS.md) for the corrected
+measurements through the effective multipart budget.
+
+The audited Android client waits **90 seconds from queuing the request**. After
+that it shows **delivery unknown** and removes the request from its active result
+map. This does not cancel the gateway transfer. The transfer can still finish,
+and a later result does not change that displayed unknown state. The app does
+not resend automatically. The laptop client also defaults to a 90-second wait
+and has an explicit `--ack-timeout` option.
+
+One ATT write is not necessarily one LoRa frame. At MTU247 the Android client can
+send 237 application bytes, while the DTPK single-frame limit is 233 bytes.
+Incompressible 234–237-byte messages therefore use multipart transport. At three
+hops, two fragments have a **150,000 ms minimum** in the existing calculation.
+
+Direct DTPK callers can already set the requested timeout argument, subject to
+the multipart minimum above. No new adaptive calculation or timeout default is
+introduced by this audit. A future client contract could expose the effective
+transport deadline, or make the client's result-wait limit explicit, so the
+client can wait for the full operation instead of treating its own observation
+limit as a transport failure.
 
 ## Queue and connection behavior
 

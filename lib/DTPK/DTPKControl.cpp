@@ -299,7 +299,13 @@ void DTPK::queueCrystSnapshot(uint16_t target, bool reliable)
         });
     _packetRequests.erase(end, _packetRequests.end());
 
-    _crystDatabase.noteAdvertisedRoutes();
+    _routingStateDirty = _crystDatabase.noteAdvertisedRoutes() || _routingStateDirty;
+    if (_routingStateDirty && !persistRoutingState(_originSequence))
+    {
+        // Never put a safety bound on air until it survives a power failure.
+        _crystRemaining = 1000;
+        return;
+    }
     const std::vector<NeighborRecordV2> routes =
         _crystDatabase.getListOfRoutesV2();
 

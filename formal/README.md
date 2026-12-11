@@ -1,0 +1,120 @@
+# Bounded routing checks with TLA+
+
+TLA+ found a real restart defect in the advertised-route feasibility rule.
+Persisting the advertised bounds removes that counterexample in the checked
+model. This is a bounded safety result, not a proof of the complete firmware.
+
+## Result
+
+TLC 1.7.4 checked these four configurations. Exact tool/model fingerprints and
+counts are in [results.json](results.json).
+
+| Configuration | Distinct states | Result |
+| --- | ---: | --- |
+| Strict feasibility, no restart | 35,877 | No routing cycle found |
+| Deliberately relaxed `<=` rule | 4,145 before failure | Expected routing cycle |
+| Strict rule, restart forgets advertised bounds | 1,795 before failure | Expected routing cycle |
+| Strict rule, restart preserves advertised bounds | 107,631 | No routing cycle found |
+
+The negative controls are intentional. The runner fails if either stops finding
+its expected counterexample, or if a positive configuration reports an error.
+
+## The defect and its implementation fix
+
+Suppose destination 1 is reached directly by relay 2. Relay 3 learns destination
+1 through relay 2. Relay 2 restarts while relay 3 still retains its old route.
+
+If relay 2 forgets what it previously advertised, it can accept relay 3's stale
+route back to destination 1. The forwarding chain becomes `2 -> 3 -> 2` until
+later control traffic repairs it. A correct-looking cached distance alone does
+not detect this cycle.
+
+The model tracks each router's last advertised destination generation and
+smallest advertised distance. The production library now saves those bounds
+before publishing a CRYST snapshot, restores them before accepting traffic after
+restart, and saves an advanced local source generation before using it. It
+restores history, not live routes. Active routes must be learned again.
+
+| Model operation/state | Production counterpart |
+| --- | --- |
+| Candidate table | `CrystDatabase::routesByNeighbor` |
+| Feasibility generation/distance | `CrystDatabase::feasibility` |
+| Strict comparison | `CrystDatabase::candidateFeasible()` |
+| Route choice | Shortest feasible route, then stable node-ID tie-break |
+| Advertise and update bound | `noteAdvertisedRoutes()` before `queueCrystSnapshot()` |
+| Preserve bound on restart | `getFeasibilityState()` / `restoreFeasibilityState()` |
+| Commit before publishing | `DTPK::persistRoutingState()` |
+| Origin advance | `applyPendingOriginSequence()` |
+
+`route_restart_repro.cpp` retains the original lost-history example against the
+real database. The native `persistent_routing_state_contract` tests both the
+original cycle and rejection after restore. The Python
+`test_persistent_routing.py` exercises the full C++ process, storage failure,
+retry, reboot restoration and the runtime source-generation update.
+
+## Model scope
+
+The model explores three nodes, one destination, two destination generations,
+at most two distinct in-flight advertisements, and at most one relay restart.
+Messages can be delayed, dropped, duplicated and reordered. Candidate expiry is
+local. The origin can advance its generation.
+
+The model omits CRYST version filtering and accepts stale advertisements, which
+adds message schedules to the abstraction. Route choice follows the current
+code: freshness determines feasibility, while distance chooses among feasible
+candidates. It does not always choose the newest candidate.
+
+The model does not check all network sizes, liveness under loss, delivery
+guarantees, fragmentation, ACK ownership, queue limits, compression, finite-width
+sequence ambiguity, physical flash atomicity or radio timing. It models
+successful persistence as atomic. Board storage must implement that contract
+or stop the radio when recovery cannot establish valid state.
+
+The uint16 source sequence has a half-range comparison rule. The native tests
+include ordinary wrap from 65535 to 1. This bounded TLA+ model uses increasing
+integers and does not prove behavior after arbitrarily long disconnection or
+large sequence jumps.
+
+## Storage contract
+
+A successful writer callback means that the entire supplied state is durable
+before return. A failed/interrupted write must either preserve the last valid
+record or make the next boot refuse protocol startup. The CRC detects damaged
+records but does not by itself distinguish a fresh device from erased storage.
+
+The board adapters satisfy this differently:
+
+- ESP32 watch/Heltec use a committed NVS blob.
+- RP2040 verifies fresh flash bytes after each write. Because its single EEPROM
+  sector is not a journal, blank or invalid state keeps the radio offline and
+  requires explicit whole-domain provisioning.
+
+The serialized state uses 14 fixed bytes plus 5 bytes per retained destination.
+A 4 KiB record holds 816 historical destinations. Bounds cannot be dropped just
+because a node is currently absent. Stable snapshots do not cause repeated
+protocol writes, but flash latency and endurance require device measurements.
+
+Integrations that omit the optional persistence callback remain source
+compatible, but cannot claim the restart safety result. Upgrading a previously
+volatile network requires a coordinated restart of the entire routing domain.
+An individual first-time migration has no old bounds to restore.
+
+## Run
+
+Java 11 or newer is required. The runner downloads the pinned jar if absent,
+verifies its SHA-256, runs every configuration, and checks expected outcomes.
+
+```sh
+python3 formal/check.py
+# Or use an existing verified tool installation:
+python3 formal/check.py --jar /path/to/tla2tools.jar
+```
+
+Per-case logs go under `simulator/results/tla/`. The GitHub workflow includes this
+check separately from C++ tests and sanitizers.
+
+## Primary references
+
+- [Lamport: high-level view of TLA+](https://lamport.azurewebsites.net/tla/high-level-view.html)
+- [Official TLC command-line documentation](https://github.com/tlaplus/tlaplus/blob/master/USE.md)
+- [Pinned TLA+ tools release](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4)

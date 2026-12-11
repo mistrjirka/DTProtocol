@@ -348,11 +348,16 @@ void DTPK::pumpMultipartSend()
 
     for (const DTPKPacketRequest &request : _packetRequests)
     {
-        if (!request.packet || request.packet->id != _multipartSend.id)
+        if (!request.packet || request.packet->id != _multipartSend.id ||
+            (request.packet->type != DATA_FRAGMENT &&
+             request.packet->type != FRAGMENT_QUERY))
             continue;
-        if (request.packet->type == DATA_FRAGMENT ||
-            request.packet->type == FRAGMENT_QUERY)
-            return; // keep at most one source fragment/query allocated
+        const DTPKPacketGeneric *generic =
+            reinterpret_cast<const DTPKPacketGeneric *>(request.packet);
+        if (generic->sourceSequence == _multipartSend.sourceSequence &&
+            generic->originalSender == MAC::getInstance()->getId() &&
+            generic->finalTarget == _multipartSend.target)
+            return; // keep at most one fragment/query of this source allocated
     }
 
     if (_multipartSend.nextInitialFragment < _multipartSend.fragmentCount)
@@ -384,11 +389,13 @@ void DTPK::clearMultipartSend()
         return;
     const uint16_t id = _multipartSend.id;
     const uint16_t sequence = _multipartSend.sourceSequence;
+    const uint16_t source = MAC::getInstance()->getId();
+    const uint16_t target = _multipartSend.target;
 
     auto end = std::remove_if(
         _packetRequests.begin(),
         _packetRequests.end(),
-        [id, sequence](DTPKPacketRequest &request) {
+        [id, sequence, source, target](DTPKPacketRequest &request) {
             if (!request.packet || request.packet->id != id)
                 return false;
             if (request.packet->type != DATA_FRAGMENT &&
@@ -396,7 +403,9 @@ void DTPK::clearMultipartSend()
                 return false;
             const DTPKPacketGeneric *generic =
                 reinterpret_cast<const DTPKPacketGeneric *>(request.packet);
-            if (generic->sourceSequence != sequence)
+            if (generic->sourceSequence != sequence ||
+                generic->originalSender != source ||
+                generic->finalTarget != target)
                 return false;
             free(request.packet);
             request.packet = nullptr;
@@ -607,6 +616,8 @@ void DTPK::parseFragmentStatusPacket(const ReceivedPacket &packet)
             const DTPKPacketFragment *fragment =
                 reinterpret_cast<const DTPKPacketFragment *>(queued.packet);
             if (fragment->sourceSequence == _multipartSend.sourceSequence &&
+                fragment->originalSender == MAC::getInstance()->getId() &&
+                fragment->finalTarget == _multipartSend.target &&
                 fragment->fragmentIndex == index)
             {
                 alreadyPending = true;

@@ -2,7 +2,7 @@ name: Protocol simulator
 
 on:
   push:
-    branches: [main, protocol-simulator, protocol-v2]
+    branches: [main, protocol-simulator, protocol-v2, "audit/**"]
   pull_request:
 
 jobs:
@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pytest
+      - run: python -m pip install pytest pulp==3.3.2
       - run: PYTHONPATH=simulator python -m pytest simulator/tests -q -rxX
 
   real-cpp-host:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pytest
+      - run: python -m pip install pytest pulp==3.3.2
       - run: cmake -S simulator/cpp -B simulator/cpp/build -DCMAKE_BUILD_TYPE=RelWithDebInfo
       - run: cmake --build simulator/cpp/build --parallel 2
       - run: ctest --test-dir simulator/cpp/build --output-on-failure
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install pytest
+      - run: python -m pip install pytest pulp==3.3.2
       - run: cmake -S simulator/cpp -B simulator/cpp/build-asan -DCMAKE_BUILD_TYPE=Debug -DDTP_HOST_SANITIZERS=ON
       - run: cmake --build simulator/cpp/build-asan --parallel 2
       - run: ctest --test-dir simulator/cpp/build-asan --output-on-failure
@@ -46,3 +46,16 @@ jobs:
           DTP_CPP_NODE="$PWD/simulator/cpp/build-asan/dtprotocol_host_node"
           PYTHONPATH=simulator
           python -m pytest simulator/tests -q -rxX
+
+  route-model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: python formal/check.py

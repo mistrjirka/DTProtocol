@@ -456,7 +456,7 @@ void DTPK::parseCrystPacket(
         const NeighborRecordV2 &record = cryst->neighbors[index];
         if (record.id == 0 || record.id == sender ||
             record.sequence == 0 || record.distance == 0 ||
-            record.distance >= DTPK_ROUTE_INFINITY - 1u)
+            record.distance >= DTPK_ROUTE_INFINITY)
             return;
         for (size_t previous = 0; previous < index; ++previous)
         {

@@ -509,7 +509,7 @@ def test_invalid_cryst_records_do_not_refresh_dead_neighbor_liveness():
             [(5, 0, 1)],            # zero destination generation
             [(5, 0x3002, 0)],       # impossible self metric
             [(1, 0x3003, 1)],       # neighbor advertising itself
-            [(5, 0x3004, 254)],     # unusable infinity-adjacent metric
+            [(5, 0x3004, 255)],     # reserved infinity is invalid on the wire
         )
         for index in range(7):
             _inject_when_receiving(
@@ -531,3 +531,27 @@ def test_invalid_cryst_records_do_not_refresh_dead_neighbor_liveness():
         assert 1 not in net.routes(2)
         assert 0 not in net.routes(2)
         assert 5 not in net.routes(2)
+
+
+@pytest.mark.parametrize("advertised_distance", [254, 255])
+def test_cryst_distance_limit_preserves_usable_records(advertised_distance):
+    node = CppNodeProcess(2, seed=94_254, origin_sequence=20)
+    try:
+        frame = (
+            _cryst_header_frame(1, 7, 1, 0, 1)
+            + struct.pack("<HHB", 3, 10, 1)
+            + struct.pack("<HHB", 4, 10, advertised_distance)
+        )
+        node.inject(0, 1, 2, frame)
+        routes = node.routes(0)
+        if advertised_distance == 254:
+            # 254 is a valid remote distance. Adding our hop reaches infinity,
+            # so only that candidate is unusable, not the complete snapshot.
+            assert routes.get(1) == (1, 1)
+            assert routes.get(3) == (1, 2)
+            assert 4 not in routes
+        else:
+            # Reserved infinity remains invalid on the advertisement wire.
+            assert routes == {}
+    finally:
+        node.close()

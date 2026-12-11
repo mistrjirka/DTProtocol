@@ -85,10 +85,11 @@ class TimedSharedCppNetwork(SharedCppNetwork):
             self.note_regulatory_deferral(sender)
             self.schedule_at(
                 at + wait,
-                self._start_tx,
+                self._resume_deferred_tx,
                 sender,
                 tx,
                 at + wait,
+                self.node_epoch.get(sender, 0),
                 priority=self.RADIO_PRIORITY,
             )
             return
@@ -118,15 +119,16 @@ class TimedSharedCppNetwork(SharedCppNetwork):
             rf_start,
             rf_end,
             rx_ready,
+            self.node_epoch.get(sender, 0),
             priority=self.RADIO_PRIORITY,
         )
 
-    def _begin_rf_tx(self, sender, tx, rf_start, rf_end, rx_ready):
-        if not self.node_up.get(sender, False):
+    def _begin_rf_tx(self, sender, tx, rf_start, rf_end, rx_ready, sender_epoch):
+        if (not self.node_up.get(sender, False)
+                or self.node_epoch.get(sender, 0) != sender_epoch):
             return
 
         self.rf_metrics.tx_frames += 1
-        sender_epoch = self.node_epoch.get(sender, 0)
         self.account_transmission(sender, rf_start, rf_end)
         self._record_medium_tx(sender, rf_start, rf_end)
 
@@ -154,7 +156,7 @@ class TimedSharedCppNetwork(SharedCppNetwork):
             sender_ep, receiver_ep, link_ep = self.capture_frame_epochs(
                 sender, receiver
             )
-            if self.sample_link_loss(sender, receiver):
+            if self.sample_link_loss(sender, receiver, ack=tx.is_link_ack):
                 self.rf_metrics.rf_loss_drops += 1
                 continue
 

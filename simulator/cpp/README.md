@@ -21,7 +21,7 @@ DTP_CPP_NODE="$PWD/simulator/cpp/build-asan/dtprotocol_host_node" \
   python -m pytest simulator/tests/test_cpp_backend.py -q -rxX
 ```
 
-The sanitizer job is currently non-gating because it is expected to expose memory-lifetime defects in the reference implementation. It should become mandatory for `protocol-v2`.
+ASan/UBSan are mandatory gates in the current workflow. Native contracts also compile production MAC and BLE code against small platform stubs. The stubs test state/API behavior, not physical radio or Bluetooth performance.
 
 ## Boundary
 
@@ -29,4 +29,6 @@ Currently real: DTPK, CrystDatabase, LCMM, MathExtension.
 
 Currently simulated: MCU clock/RNG, MAC state/IRQ boundary, RadioLib/SX1262, propagation/collisions/environment.
 
-The next step is to share mobility/collision models with the Python backend and add a RadioLib-level shim if we need to validate the MAC implementation itself rather than its API contract.
+The Python and C++ adapters share the environment kernel. The timed C++ overlay models clear-channel radio delays. It cannot pause the synchronous fake MAC to reproduce busy-CCA interrupts. See `../SIMULATOR_VALIDATION.md` for the fidelity boundary.
+
+The runner stores an encoded routing-state blob and supports `PERSISTENT_STATE`, `STATE_WRITES` and `STORAGE_FAIL`. The adapter carries committed state across reboot; successful storage takes zero simulated time. See `../../formal/README.md` for the device-storage contract.

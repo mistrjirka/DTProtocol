@@ -1,0 +1,52 @@
+{
+  "tool_version": "1.7.4",
+  "tool_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
+  "model_sha256": "87d96dfb7b0afa505f0f8274f62037778090f3f8aa68abfca0d32fd6ce58cd7a",
+  "scope": "3 nodes, 2 destination generations, 2 distinct in-flight advertisements, at most 1 relay restart; safety only",
+  "results": [
+    {
+      "config": "route-safety.cfg",
+      "expected_counterexample": false,
+      "counterexample_found": false,
+      "passed": true,
+      "exit_code": 0,
+      "seconds": 3.12,
+      "generated_states": 310872,
+      "distinct_states": 35877,
+      "depth": 25
+    },
+    {
+      "config": "route-nonstrict-negative.cfg",
+      "expected_counterexample": true,
+      "counterexample_found": true,
+      "passed": true,
+      "exit_code": 12,
+      "seconds": 1.355,
+      "generated_states": 19733,
+      "distinct_states": 4145,
+      "depth": 11
+    },
+    {
+      "config": "route-restart-counterexample.cfg",
+      "expected_counterexample": true,
+      "counterexample_found": true,
+      "passed": true,
+      "exit_code": 12,
+      "seconds": 1.164,
+      "generated_states": 7249,
+      "distinct_states": 1795,
+      "depth": 8
+    },
+    {
+      "config": "route-persistent-restart.cfg",
+      "expected_counterexample": false,
+      "counterexample_found": false,
+      "passed": true,
+      "exit_code": 0,
+      "seconds": 6.927,
+      "generated_states": 1004368,
+      "distinct_states": 107631,
+      "depth": 25
+    }
+  ]
+}

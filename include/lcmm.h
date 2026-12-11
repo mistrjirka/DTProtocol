@@ -134,6 +134,7 @@ private:
   void handleDataACK(LCMMPacketDataReceive *data, uint16_t size);
   void handleACK(LCMMPacketResponseReceive *data, uint16_t size);
   void clearSendingPacket();
+  void completeSendingPacket(bool success);
   ACKWaitingSingle prepareAckWaitingSingle(
       AcknowledgmentCallback callback, uint32_t timeout, LCMMPacketData *packet,
       uint8_t attemptsLeft, uint16_t target, uint8_t size,

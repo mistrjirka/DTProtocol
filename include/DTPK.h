@@ -12,6 +12,7 @@
 #include <lcmm.h>
 #include <mathextension.h>
 #include <DTPKDefinitions.h>
+#include <DTPKState.h>
 #include <CrystDatabase.h>
 
 class DTPK
@@ -23,6 +24,12 @@ public:
         std::function<void(DTPKPacketGeneric *packet, uint16_t size)>;
     using PacketAckCallback =
         std::function<void(uint8_t result, uint16_t ping)>;
+
+    // Return true only after the complete state is durable. An interrupted
+    // write must preserve the previous valid record or block the next startup.
+    // Omitting this callback cannot guarantee routing safety across a reboot.
+    using PersistentStateWriter =
+        std::function<bool(const DTPKPersistentState &state)>;
 
     struct CompressionDiagnostics
     {
@@ -82,8 +89,12 @@ public:
     static bool initialize(
         uint8_t KLimit,
         uint16_t originSequence,
-        bool mobileHint = false);
+        bool mobileHint = false,
+        PersistentStateWriter writer = nullptr,
+        const std::vector<NeighborRecordV2> &restoredFeasibility = {});
 
+    DTPKPersistentState getPersistentState() const;
+    uint32_t persistentStateFailures() const { return _persistenceFailures; }
     void setPacketReceivedCallback(PacketReceivedCallback callback);
     uint16_t sendPacket(uint16_t target, unsigned char *packet, size_t size,
                         int32_t timeout, bool isAck = false,
@@ -326,6 +337,12 @@ private:
     uint32_t _lastTick;
     uint16_t _packetCounter;
     uint16_t _originSequence;
+    PersistentStateWriter _stateWriter;
+    bool _routingStateDirty = false;
+    bool _persistenceRetryPending = false;
+    uint32_t _lastPersistenceFailure = 0;
+    uint32_t _persistenceFailures = 0;
+    bool persistRoutingState(uint16_t sequence);
     // A destination-generation repair may arrive while DATA using the current
     // generation is queued or in flight. Apply it only at an application-safe
     // boundary, then rebase unsent local DATA atomically.

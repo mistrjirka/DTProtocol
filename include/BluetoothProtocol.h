@@ -19,20 +19,22 @@ static constexpr char NEIGHCOUNT_CHAR_UUID[] =
     "beb5483e-36e1-4688-b7f5-ea07361b26a9";
 
 // ATT starts at MTU 23 unless the central negotiates a larger value. The GATT
-// notification payload is always the negotiated MTU minus the three-byte ATT
-// opcode/handle overhead; merely requesting 247 does not make it effective.
+// notification payload is bounded by both negotiated MTU minus three-byte
+// ATT overhead and the 512-byte attribute limit. Requesting MTU 247 alone
+// does not make it effective.
 static constexpr uint16_t BLE_DEFAULT_ATT_MTU = 23;
 static constexpr uint16_t BLE_REQUESTED_ATT_MTU = 247;
 static constexpr uint16_t BLE_MAX_ATT_MTU = 517;
 static constexpr size_t BLE_ATT_NOTIFICATION_OVERHEAD = 3u;
+static constexpr size_t BLE_MAX_ATTRIBUTE_BYTES = 512u;
 
 constexpr size_t bleNotificationBytesForMtu(uint16_t mtu)
 {
-    return static_cast<size_t>(
-               mtu < BLE_DEFAULT_ATT_MTU
-                   ? BLE_DEFAULT_ATT_MTU
-                   : (mtu > BLE_MAX_ATT_MTU ? BLE_MAX_ATT_MTU : mtu)) -
-           BLE_ATT_NOTIFICATION_OVERHEAD;
+    return mtu < BLE_DEFAULT_ATT_MTU
+               ? BLE_DEFAULT_ATT_MTU - BLE_ATT_NOTIFICATION_OVERHEAD
+               : (mtu > BLE_MAX_ATTRIBUTE_BYTES + BLE_ATT_NOTIFICATION_OVERHEAD
+                      ? BLE_MAX_ATTRIBUTE_BYTES
+                      : static_cast<size_t>(mtu) - BLE_ATT_NOTIFICATION_OVERHEAD);
 }
 
 #pragma pack(push, 1)

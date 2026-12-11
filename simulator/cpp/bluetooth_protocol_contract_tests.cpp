@@ -11,6 +11,12 @@ int main()
     static_assert(static_cast<uint8_t>(SEQ_REQ) == 0x46u);
     static_assert(bleNotificationBytesForMtu(23) == 20u);
     static_assert(bleNotificationBytesForMtu(247) == 244u);
+    static_assert(bleNotificationBytesForMtu(514) == 511u);
+    static_assert(bleNotificationBytesForMtu(515) == 512u);
+    static_assert(bleNotificationBytesForMtu(517) == 512u);
+    static_assert(bleNotificationBytesForMtu(UINT16_MAX) == 512u);
+    static_assert(maxBLEInboundPayloadForMtu(517) == 505u);
+    static_assert(maxBLEInboundFragmentPayloadForMtu(517) == 501u);
     static_assert(maxBLEInboundPayloadForMtu(23) == 13u);
     static_assert(maxBLEInboundFragmentPayloadForMtu(23) == 9u);
     static_assert(maxBLEInboundPayloadPerNotification() == 237u);

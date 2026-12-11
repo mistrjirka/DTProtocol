@@ -151,17 +151,43 @@ void Bluetooth::stopAdvertising()
 
 void Bluetooth::handleConnection(bool connected)
 {
-    desiredConnected.store(connected, std::memory_order_relaxed);
-    connectionStateDirty.store(true, std::memory_order_release);
+    uint32_t previous = connectionState.load(std::memory_order_relaxed);
+    uint32_t next;
+    do
+    {
+        next = ((previous + 2u) & ~uint32_t{1}) | (connected ? 1u : 0u);
+    } while (!connectionState.compare_exchange_weak(
+        previous, next, std::memory_order_release, std::memory_order_relaxed));
+}
+
+bool Bluetooth::isCurrentConnection(uint32_t state) const
+{
+    return (state & 1u) != 0 && state == appliedConnectionState &&
+           state == connectionState.load(std::memory_order_acquire);
 }
 
 void Bluetooth::clearCallbackQueues()
 {
     if (!callbackMutex ||
-        xSemaphoreTake(callbackMutex, 0) != pdTRUE)
+        xSemaphoreTake(callbackMutex, pdMS_TO_TICKS(1)) != pdTRUE)
+    {
+        callbackCleanupPending = true;
         return;
-    pendingWrites.clear();
-    pendingWriteErrors.clear();
+    }
+    const uint32_t state = connectionState.load(std::memory_order_acquire);
+    pendingWrites.erase(
+        std::remove_if(pendingWrites.begin(), pendingWrites.end(),
+            [state](const PendingWrite &entry) {
+                return (state & 1u) == 0 || entry.connectionState != state;
+            }),
+        pendingWrites.end());
+    pendingWriteErrors.erase(
+        std::remove_if(pendingWriteErrors.begin(), pendingWriteErrors.end(),
+            [state](const PendingWriteError &entry) {
+                return (state & 1u) == 0 || entry.connectionState != state;
+            }),
+        pendingWriteErrors.end());
+    callbackCleanupPending = false;
     xSemaphoreGive(callbackMutex);
 }
 
@@ -174,21 +200,29 @@ void Bluetooth::clearLoopOwnedQueues()
 
 void Bluetooth::applyConnectionState()
 {
-    if (!connectionStateDirty.exchange(false, std::memory_order_acq_rel))
+    const uint32_t state = connectionState.load(std::memory_order_acquire);
+    if (state == appliedConnectionState)
+    {
+        if (callbackCleanupPending)
+            clearCallbackQueues();
         return;
+    }
 
-    deviceConnected = desiredConnected.load(std::memory_order_relaxed);
+    appliedConnectionState = state;
+    deviceConnected = (state & 1u) != 0;
+    // Discard loop-owned traffic on EVERY session transition, including when
+    // both disconnect and reconnect arrived before this loop iteration.
+    clearLoopOwnedQueues();
+    clearCallbackQueues();
+    neighborsUpdateRequested.store(deviceConnected, std::memory_order_release);
     if (deviceConnected)
     {
         advertisingRestartPending = false;
-        neighborsUpdateRequested.store(true, std::memory_order_release);
         return;
     }
 
     disconnectionTime = millis();
     advertisingRestartPending = true;
-    clearCallbackQueues();
-    clearLoopOwnedQueues();
 }
 
 void Bluetooth::loop()
@@ -229,7 +263,7 @@ bool Bluetooth::notify(
     const uint8_t *bytes,
     size_t size)
 {
-    if (!ready || !deviceConnected || !characteristic || !bytes ||
+    if (!ready || !isCurrentConnection(appliedConnectionState) || !characteristic || !bytes ||
         size == 0 || size > notificationCapacity() || !notificationsEnabled())
         return false;
     characteristic->setValue(const_cast<uint8_t *>(bytes), size);
@@ -240,7 +274,7 @@ bool Bluetooth::notify(
 bool Bluetooth::queueControlNotification(
     std::vector<uint8_t> bytes, bool priority)
 {
-    if (!deviceConnected || bytes.empty())
+    if (!isCurrentConnection(appliedConnectionState) || bytes.empty())
         return false;
     if (controlNotifications.size() >= MAX_CONTROL_NOTIFICATIONS)
     {
@@ -261,6 +295,9 @@ bool Bluetooth::queueControlNotification(
 
 void Bluetooth::handleWrite(const std::string &value)
 {
+    const uint32_t state = connectionState.load(std::memory_order_acquire);
+    if ((state & 1u) == 0)
+        return;
     uint16_t messageId = 0;
     if (value.size() >= sizeof(BLEMessageHeader))
     {
@@ -278,43 +315,70 @@ void Bluetooth::handleWrite(const std::string &value)
         return;
     }
 
+    // Old entries must not consume admission capacity in a new connection.
+    pendingWrites.erase(
+        std::remove_if(pendingWrites.begin(), pendingWrites.end(),
+            [state](const PendingWrite &entry) { return entry.connectionState != state; }),
+        pendingWrites.end());
+    pendingWriteErrors.erase(
+        std::remove_if(pendingWriteErrors.begin(), pendingWriteErrors.end(),
+            [state](const PendingWriteError &entry) { return entry.connectionState != state; }),
+        pendingWriteErrors.end());
+    if (state != connectionState.load(std::memory_order_acquire))
+    {
+        xSemaphoreGive(callbackMutex);
+        return;
+    }
     if (value.size() > maximumWireSize ||
         pendingWrites.size() >= MAX_PENDING_WRITES)
     {
         if (pendingWriteErrors.size() < MAX_PENDING_WRITE_ERRORS)
-            pendingWriteErrors.push_back(messageId);
+            pendingWriteErrors.push_back(PendingWriteError{state, messageId});
         droppedWrites.fetch_add(1, std::memory_order_relaxed);
         xSemaphoreGive(callbackMutex);
         return;
     }
 
-    pendingWrites.emplace_back(value.begin(), value.end());
+    pendingWrites.push_back(PendingWrite{state, std::vector<uint8_t>(value.begin(), value.end())});
     xSemaphoreGive(callbackMutex);
 }
 
 void Bluetooth::processPendingWrite()
 {
+    const uint32_t requestState = appliedConnectionState;
+    if (!isCurrentConnection(requestState))
+        return;
     std::vector<uint8_t> bytes;
     uint16_t rejectedId = 0;
     bool rejected = false;
+    uint32_t entryState = 0;
 
     if (callbackMutex &&
         xSemaphoreTake(callbackMutex, pdMS_TO_TICKS(1)) == pdTRUE)
     {
+        if (!isCurrentConnection(requestState))
+        {
+            xSemaphoreGive(callbackMutex);
+            return;
+        }
         if (!pendingWriteErrors.empty())
         {
-            rejectedId = pendingWriteErrors.front();
+            rejectedId = pendingWriteErrors.front().messageId;
+            entryState = pendingWriteErrors.front().connectionState;
             pendingWriteErrors.pop_front();
             rejected = true;
         }
         else if (!pendingWrites.empty())
         {
-            bytes = std::move(pendingWrites.front());
+            entryState = pendingWrites.front().connectionState;
+            bytes = std::move(pendingWrites.front().bytes);
             pendingWrites.pop_front();
         }
         xSemaphoreGive(callbackMutex);
     }
 
+    if (entryState != requestState || !isCurrentConnection(requestState))
+        return;
     if (rejected)
     {
         sendAckMessage(rejectedId, false, 0);
@@ -352,9 +416,10 @@ void Bluetooth::processPendingWrite()
         view.payloadSize,
         60000,
         true,
-        [phoneMessageId](uint8_t result, uint16_t ping) {
-            Bluetooth::getInstance()->sendAckMessage(
-                phoneMessageId, result != 0, ping);
+        [this, phoneMessageId, requestState](uint8_t result, uint16_t ping) {
+            // DTP completion can outlive the BLE connection that originated it.
+            if (isCurrentConnection(requestState))
+                sendAckMessage(phoneMessageId, result != 0, ping);
         });
 }
 
@@ -402,7 +467,8 @@ void Bluetooth::sendInboundMessage(
     const uint8_t *payload,
     size_t payloadSize)
 {
-    if (payloadSize > UINT16_MAX || (payloadSize > 0 && !payload))
+    if (!isCurrentConnection(appliedConnectionState) ||
+        payloadSize > UINT16_MAX || (payloadSize > 0 && !payload))
         return;
     if (inboundNotifications.size() >= MAX_PENDING_INBOUND)
     {
@@ -425,7 +491,10 @@ void Bluetooth::sendNeighborsUpdate()
 
 void Bluetooth::prepareNeighborsUpdate()
 {
-    if (!deviceConnected ||
+    // Finish this immutable paged snapshot before reading the newest table.
+    // Keep the request flag set while active: periodic updates and route changes
+    // must not continually reset offset to zero on a slow/default-MTU link.
+    if (!deviceConnected || pendingNeighbors.active ||
         !neighborsUpdateRequested.exchange(false, std::memory_order_acq_rel))
         return;
 
@@ -448,8 +517,8 @@ void Bluetooth::prepareNeighborsUpdate()
             sizeof(fullCount));
         BLEDescriptor *descriptor = neighborCountCharacteristic->getDescriptorByUUID(
             static_cast<uint16_t>(0x2902));
-        if (!descriptor ||
-            static_cast<BLE2902 *>(descriptor)->getNotifications())
+        if (isCurrentConnection(appliedConnectionState) &&
+            (!descriptor || static_cast<BLE2902 *>(descriptor)->getNotifications()))
             neighborCountCharacteristic->notify();
     }
 }
@@ -580,7 +649,7 @@ bool Bluetooth::pumpNeighborNotification()
 
 void Bluetooth::pumpMessageNotification()
 {
-    if (!deviceConnected || !notificationsEnabled())
+    if (!isCurrentConnection(appliedConnectionState) || !notificationsEnabled())
         return;
     const uint32_t now = millis();
     if (static_cast<uint32_t>(now - lastNotificationAt) <

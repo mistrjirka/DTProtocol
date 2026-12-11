@@ -25,6 +25,9 @@ void set_phy(uint8_t spreading_factor, float bandwidth_khz,
 // wait_ms models a non-blocking carrier/duty policy deadline for tests.
 void set_next_send_result(uint8_t result, uint32_t wait_ms = 0);
 
+// Account for synchronous carrier sensing inside the next successful send.
+void set_next_send_elapsed_ms(uint32_t elapsed_ms);
+
 bool pop_tx(TxFrame &frame);
 bool inject_frame(uint16_t sender, uint16_t target,
                   const std::vector<uint8_t> &payload);

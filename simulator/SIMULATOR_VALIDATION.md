@@ -10,11 +10,37 @@ Reference configuration unless a scenario overrides it:
 - SX1262
 - LoRa SF9 / BW125 kHz / CR 4/7
 - explicit header, payload CRC, 8-symbol preamble
-- RadioLib 6.0 behavior (`library.json` declares `^6.0.0`)
+- Current library and audited board builds pin RadioLib 6.6.0. The SPI-count model below was derived from RadioLib 6.0 paths and has not been re-audited byte-for-byte against 6.6.0.
 - RadioLib ordinary-Arduino default SPI: 2 MHz, mode 0
 - private LoRa sync word
 - production MAC RSSI-first carrier sensing; CAD disabled by default
 - no automatic 1%/10% duty throttle (strict duty mode is an explicit experiment)
+
+## Audit update, 2026-12-11
+
+Use [the current measurements](../docs/audit/MEASUREMENTS.md) for audited
+production-C++ results. They disable collision and duty throttling and do not
+claim physical capacity. The historical numeric timing estimates below are
+software-model inputs, not measured firmware timings. Labels such as "exact
+command sequence" apply only to the older audited driver paths. RadioLib 6.6.0,
+Arduino HAL behavior, interrupts and board SPI wiring can differ.
+
+This audit fixed three adapter errors: link ACKs now use the separately
+configured ACK-loss process; reboot cancels queued CCA/setup and duty-deferred
+transmissions from the old boot; and rebooted application send APIs use the
+local MCU clock and preserve flags. Regressions cover both C++ adapters.
+
+The host now retains only already committed routing state across restart. It
+does not opportunistically save volatile state at power loss. Storage callbacks
+can fail in tests, but successful writes take zero modeled time and do not model
+flash wear. Read [the durable-state contract](../formal/README.md) before treating
+reboot behavior as representative of a particular board.
+
+Current Picopod integration uses the RadioLib branch for RP2040 and ESP32, plus
+the local T-Watch S3 wrapper. The old SX127x register-driver warning near the end
+is historical and does not describe the three audited targets. The custom
+RP2040 defaults to 433.425 MHz/SF8, while watch/Heltec use 868.1 MHz/SF9. They
+cannot communicate at those different settings.
 
 ## Fidelity labels
 
@@ -223,7 +249,7 @@ cells, intermittent contacts). The safer API is a **local HELLO-period / fast-di
 override**, not a routing label. A wrong setting then changes airtime only; it cannot
 alter feasibility, route validity or loop prevention.
 
-## Hardware integration warning: current Picopod tree
+## Historical hardware integration warning: old Picopod driver
 
 `Picopod/lib/lora/LoRa-RP2040.cpp` is an older SX127x-style register driver, not this
 SX1262/RadioLib path. It currently calls:

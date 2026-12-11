@@ -67,6 +67,9 @@ int main() {
     std::string line;
     bool initialized = false;
     uint16_t node_id = 0;
+    std::vector<uint8_t> durable_state;
+    bool fail_state_writes = false;
+    uint32_t state_write_count = 0;
 
     while (std::getline(std::cin, line)) {
         if (line.empty()) continue;
@@ -117,6 +120,13 @@ int main() {
                         }
                     }
                 }
+                std::string stored_hex;
+                if (!(in >> stored_hex)) { stored_hex = "-"; in.clear(); }
+                durable_state = hex_decode(stored_hex);
+                DTPKPersistentState restored;
+                if (!durable_state.empty() &&
+                    !decodeDTPKState(durable_state.data(), durable_state.size(), restored))
+                    throw std::runtime_error("invalid persistent routing state");
                 node_id = static_cast<uint16_t>(id);
                 hostsim::reset(node_id, seed);
                 MAC::initialize(node_id);
@@ -127,10 +137,21 @@ int main() {
                     static_cast<uint8_t>(spreading_factor),
                     static_cast<float>(bandwidth_khz),
                     static_cast<uint8_t>(coding_rate));
-                DTPK::initialize(
+                if (!DTPK::initialize(
                     static_cast<uint8_t>(k_limit),
                     static_cast<uint16_t>(origin_sequence == 0 ? 1 : origin_sequence),
-                    mobile_hint != 0);
+                    mobile_hint != 0,
+                    [&](const DTPKPersistentState &state) {
+                        if (fail_state_writes) return false;
+                        std::vector<uint8_t> encoded;
+                        if (!encodeDTPKState(state, encoded)) return false;
+                        if (encoded != durable_state) {
+                            durable_state = std::move(encoded);
+                            ++state_write_count;
+                        }
+                        return true;
+                    }, restored.feasibility))
+                    throw std::runtime_error("persistent protocol initialization failed");
                 DTPK::getInstance()->setPacketReceivedCallback(
                     [&](DTPKPacketGeneric *packet, uint16_t size) {
                         const size_t header = sizeof(DTPKPacketGeneric);
@@ -171,6 +192,17 @@ int main() {
                         std::cout << "ECHOID " << echo_id << '\n';
                     });
                 initialized = true;
+                done();
+            } else if (command == "PERSISTENT_STATE") {
+                std::cout << "PERSISTENT_STATE " << hex_encode(durable_state) << '\n';
+                done();
+            } else if (command == "STATE_WRITES") {
+                std::cout << "STATE_WRITES " << state_write_count << '\n';
+                done();
+            } else if (command == "STORAGE_FAIL") {
+                unsigned fail = 0;
+                in >> fail;
+                fail_state_writes = fail != 0;
                 done();
             } else if (command == "ECHO") {
                 unsigned enabled = 0;

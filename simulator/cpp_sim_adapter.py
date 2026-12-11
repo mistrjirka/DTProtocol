@@ -60,11 +60,24 @@ class CppSimNetwork(CppNetwork):
         return self.nodes[node_id].routes(self._local_time(node_id))
 
     def send(self, node_id: int, target: int, payload: bytes = b"hello",
-             timeout_ms: int = 10000, e2e_ack: bool = True) -> int:
+             timeout_ms: int = 10000, e2e_ack: bool = True,
+             application_flags: int = 0) -> int:
         if not self.node_up.get(node_id, False):
             return 0
         packet_id, txs = self.nodes[node_id].send_and_collect(
-            self._local_time(node_id), target, payload, timeout_ms, e2e_ack
+            self._local_time(node_id), target, payload, timeout_ms, e2e_ack,
+            application_flags
+        )
+        self._handle_txs(node_id, txs, self.now)
+        return packet_id
+
+    def send_chain(self, node_id: int, target: int, first_payload: bytes,
+                   second_payload: bytes, timeout_ms: int = 10000) -> int:
+        if not self.node_up.get(node_id, False):
+            return 0
+        packet_id, txs = self.nodes[node_id].send_chain_and_collect(
+            self._local_time(node_id), target, first_payload, second_payload,
+            timeout_ms
         )
         self._handle_txs(node_id, txs, self.now)
         return packet_id
