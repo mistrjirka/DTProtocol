@@ -1,9 +1,12 @@
 import pathlib
 import sys
 
+import pytest
+
 SIM_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM_ROOT))
 
+from cpp_backend import CppNodeProcess
 from model import Profile
 from scenario import LinkSpec, NodeSpec, Scenario
 
@@ -74,6 +77,7 @@ def test_wrong_mobile_labels_do_not_change_stable_route_result():
     assert hinted_routes == static_routes
 
 
+@pytest.mark.skipif(not CppNodeProcess.available(), reason="host C++ node not built")
 def test_cpp_scenario_wires_mobile_hint_to_real_dtpk():
     static = Scenario(seed=804, nodes=[NodeSpec(1, mobile_hint=False)])
     mobile = Scenario(seed=804, nodes=[NodeSpec(1, mobile_hint=True)])
