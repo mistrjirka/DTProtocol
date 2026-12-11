@@ -292,7 +292,7 @@ class TimedSharedPythonNetwork(SharedPythonNetwork):
             float(node.radio_busy_until), self.now + rx_rearm_after_read_ms()
         )
 
-    def _medium_tx_decodable_without_capture(self, tx: dict, receiver: int) -> bool:
+    def _medium_tx_decodable(self, tx: dict, receiver: int) -> bool:
         sender = int(tx["sender"])
         if sender == receiver:
             return False
@@ -313,6 +313,13 @@ class TimedSharedPythonNetwork(SharedPythonNetwork):
             return False
         if float(node.radio_busy_until) > start + 1e-9:
             return False
+
+        if self.capture_margin_db is not None:
+            # Decoding can wake the radio even when a software mask will
+            # discard the frame. Count a capture only on actual delivery.
+            return self._medium_interference(
+                sender, receiver, start, end, count_capture=False
+            ) is None
 
         for other in self._medium_tx:
             if other is tx:
@@ -345,7 +352,7 @@ class TimedSharedPythonNetwork(SharedPythonNetwork):
             end = float(tx["end"])
             if not (float(cca_start_ms) < end <= float(cca_end_ms)):
                 continue
-            if self._medium_tx_decodable_without_capture(tx, receiver):
+            if self._medium_tx_decodable(tx, receiver):
                 return True
         return False
 

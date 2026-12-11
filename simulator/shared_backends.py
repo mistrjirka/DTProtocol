@@ -25,6 +25,8 @@ from simulator import Simulator
 @dataclass
 class MediumMetrics:
     collision_drops: int = 0
+    captures: int = 0
+    filtered_frames: int = 0
     half_duplex_drops: int = 0
     cca_scans: int = 0
     cca_busy: int = 0
@@ -50,6 +52,14 @@ class KeyedEnvironmentMixin:
         self.radio_contention = bool(radio_contention)
         self.medium_metrics = MediumMetrics()
         self._medium_tx: List[dict] = []
+        # Receiver filters affect decoded frames only. Blocked frames still
+        # interfere, consume airtime and trigger carrier sense.
+        self.rx_blocked: set[tuple[int, int]] = set()
+        self.rx_dbm: dict[tuple[int, int], float] = {}
+        self.noise_dbm: dict[int, float] = {}
+        self.capture_margin_db: Optional[float] = None
+        self.capture_window_ms = 0.0
+        self.squelch_db = 15.0
         self._carrier_backoff_until: dict[int, float] = {}
         self._cca_pending_until: dict[int, float] = {}
 
@@ -175,6 +185,28 @@ class KeyedEnvironmentMixin:
         cca_end = float(cca_start_ms) + rssi_cca_duration_ms(
             RSSI_CCA_SAMPLES, RSSI_CCA_SAMPLE_SPACING_MS
         )
+        if node_id in self.noise_dbm and self.radio_contention:
+            # Mirror the three integer dBm samples averaged by MAC. Unknown
+            # powers retain the conservative carrier-present behavior.
+            floor = self.noise_dbm[node_id]
+            samples = []
+            for offset in offsets:
+                at = float(cca_start_ms) + offset
+                mw = 10 ** (floor / 10)
+                for tx in self._medium_tx:
+                    src = tx["sender"]
+                    if src == node_id or not tx["start"] <= at < tx["end"]:
+                        continue
+                    link = self.get_link(src, node_id)
+                    if not (link and link.up and self.node_up.get(src)
+                            and self.in_cca_range_now(src, node_id, at)):
+                        continue
+                    if (src, node_id) not in self.rx_dbm:
+                        return True
+                    mw += 10 ** (self.rx_dbm[src, node_id] / 10)
+                samples.append(int(10 * math.log10(mw)))
+            return (int(sum(samples) / len(samples)) >= floor + self.squelch_db
+                    or self._rx_completion_during_cca(node_id, cca_start_ms, cca_end))
         return (
             any(
                 self._medium_energy_at(node_id, float(cca_start_ms) + offset)
@@ -216,9 +248,11 @@ class KeyedEnvironmentMixin:
         return self._distance_sq(a, b, end_ms) <= limit_sq + 1e-12
 
     def _medium_interference(self, sender: int, receiver: int,
-                             start_ms: float, end_ms: float) -> Optional[str]:
+                             start_ms: float, end_ms: float, *,
+                             count_capture: bool = True) -> Optional[str]:
         if not self.radio_contention:
             return None
+        interferers = []
         for tx in self._medium_tx:
             other = tx["sender"]
             if (other == sender and abs(tx["start"] - start_ms) < 1e-9 and
@@ -237,15 +271,35 @@ class KeyedEnvironmentMixin:
                     other, receiver, left, right, "interference"
                 )
             ):
-                return "collision"
-        return None
+                interferers.append(tx)
+        if not interferers:
+            return None
+        # Optional two-sender capture model. Do not extrapolate to aggregate
+        # interference, an already locked receiver or unmeasured links.
+        if len(interferers) == 1 and self.capture_margin_db is not None:
+            tx = interferers[0]
+            wanted = self.rx_dbm.get((sender, receiver))
+            unwanted = self.rx_dbm.get((tx["sender"], receiver))
+            if (wanted is not None and unwanted is not None and wanted > unwanted
+                    and wanted - unwanted >= self.capture_margin_db
+                    and start_ms <= tx["start"] + self.capture_window_ms):
+                if count_capture:
+                    self.medium_metrics.captures += 1
+                return None
+        return "collision"
 
-    def frame_path_valid(self, *args, **kwargs):
-        valid, reason = super().frame_path_valid(*args, **kwargs)
-        if not valid or not self.radio_contention:
+    def frame_path_valid(self, sender, receiver, start_ms, end_ms,
+                         sender_epoch, receiver_epoch, link_epoch):
+        valid, reason = super().frame_path_valid(
+            sender, receiver, start_ms, end_ms, sender_epoch, receiver_epoch, link_epoch
+        )
+        if not valid:
             return valid, reason
-        sender, receiver = int(args[0]), int(args[1])
-        start_ms, end_ms = float(args[2]), float(args[3])
+        if (sender, receiver) in self.rx_blocked:
+            self.medium_metrics.filtered_frames += 1
+            return False, "filtered"
+        if not self.radio_contention:
+            return valid, reason
         interference = self._medium_interference(sender, receiver, start_ms, end_ms)
         if interference == "collision":
             self.medium_metrics.collision_drops += 1

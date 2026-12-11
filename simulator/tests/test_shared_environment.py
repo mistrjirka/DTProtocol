@@ -229,3 +229,45 @@ def test_cpp_route_incarnation_advances_on_reboot():
         assert second == ((first + 1) & 0xFFFF or 1)
     finally:
         net.close()
+
+
+@pytest.mark.parametrize("backend", [SharedPythonNetwork, SharedCppNetwork])
+def test_bench_filter_energy_capture_and_lock(backend):
+    kw = dict(profile=Profile.intended()) if backend is SharedPythonNetwork else {}
+    net = backend(seed=88, radio_contention=True, **kw)
+    for n in (1, 4, 6):
+        net.register_node(n)
+    net.add_link(1, 6)
+    net.add_link(4, 6)
+    net.rx_blocked.add((4, 6))
+    net.noise_dbm[6] = -101
+    net.rx_dbm.update({(4, 6): -51, (1, 6): -56})
+    net._record_medium_tx(4, 0, 170)
+    assert net._rssi_cca_busy(6, 10)
+    net.rx_dbm[4, 6] = -110
+    assert not net._rssi_cca_busy(6, 10)
+    net.rx_dbm[4, 6] = -51
+    net._record_medium_tx(1, 0, 170)
+    def path(src, start=0):
+        return net.frame_path_valid(src, 6, start, start+170,
+                                    *net.capture_frame_epochs(src, 6))
+    assert path(4) == (False, "filtered")
+    assert path(1) == (False, "collision")
+    net.rx_blocked.clear()
+    assert path(4) == (False, "collision")
+    net.capture_margin_db = 5
+    net.capture_window_ms = 2
+    assert path(4) == (True, "ok")
+    assert path(1) == (False, "collision")
+    net._medium_tx.clear()
+    net._record_medium_tx(1, 0, 170)
+    net._record_medium_tx(4, 30, 200)
+    assert path(4, 30) == (False, "collision")
+    assert net.medium_metrics.captures == 1
+
+
+def test_mac_jitter_does_not_change_live_radio_mode():
+    # RadioLib 6.6 SX126x::randomByte calls setRx and standby. LCMM draws
+    # retry jitter immediately after startTransmit. Guard both backoff paths.
+    mac = (ROOT.parent / "lib/mac/mac.cpp").read_text()
+    assert "module.random(" not in mac.split("module.setDio1Action(setFlag);", 1)[1]
