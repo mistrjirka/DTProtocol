@@ -12,6 +12,10 @@ import sys
 import time
 
 path, src, dst, count = sys.argv[1:]
+# Optional for the isolated bench. Keep default runs fully transparent.
+syn_gap = float(os.environ.get("DTP_SYN_GAP", "0"))
+last_syn = {}
+client_port = None
 payload = random.Random(479).randbytes(int(count))
 digest = hashlib.sha256(payload).digest()
 
@@ -102,6 +106,8 @@ try:
                 p = s.recv(2048)
                 if p[0] != 0x45 or p[9] != 6:
                     continue
+                if n == src and p[33] == 0x02 and client_port is None:
+                    client_port = p[20:22]
                 print(
                     "IP",
                     round(time.monotonic() - t, 3),
@@ -110,6 +116,15 @@ try:
                     hex(p[33]),
                     flush=True,
                 )
+                # This harness has one TCP connection. Do not spend airtime on
+                # repeated SYNs while the first is crossing the two-hop path.
+                if syn_gap and p[33] in (0x02, 0x12) and len(p) == 20 + (p[32] >> 4) * 4:
+                    key = (n, p[20:32], p[33])
+                    now = time.monotonic()
+                    if now - last_syn.get(key, -syn_gap) < syn_gap:
+                        print("COALESCED SYN", n, flush=True)
+                        continue
+                    last_syn[key] = now
                 if path == "/dev/null":
                     ports[other(n)].send(p)
                 else:
@@ -129,6 +144,14 @@ try:
                         and p[9] == 6
                         and p[12:15] == p[16:19] == b"\x0a\x63\0"
                     ):
+                        if len(p) != int.from_bytes(p[2:4], "big"):
+                            raise ValueError(f"Truncated IPv4 packet on port {z[1]} ({len(p)} bytes)")
+                        # A relay may still have the previous trial queued.
+                        # Do not let a new namespace reset an unrelated flow.
+                        port = p[20:22] if z[3] == src else p[22:24]
+                        if port != client_port:
+                            print("STALE", z[1], flush=True)
+                            continue
                         ports[z[1]].send(p)
             for k in kids:
                 if k not in done:

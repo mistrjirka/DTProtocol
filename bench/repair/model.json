@@ -1,0 +1,362 @@
+[
+  {
+    "hops": 1,
+    "mode": "clear",
+    "seed": 41,
+    "seconds": [
+      2.9697,
+      6.3583,
+      2.9697
+    ],
+    "medium": {
+      "collision_drops": 0,
+      "captures": 0,
+      "filtered_frames": 0,
+      "half_duplex_drops": 0,
+      "cca_scans": 63,
+      "cca_busy": 0,
+      "cca_clear": 63,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 1,
+    "mode": "clear",
+    "seed": 42,
+    "seconds": [
+      2.9697,
+      2.9697,
+      2.9697
+    ],
+    "medium": {
+      "collision_drops": 0,
+      "captures": 0,
+      "filtered_frames": 0,
+      "half_duplex_drops": 0,
+      "cca_scans": 71,
+      "cca_busy": 0,
+      "cca_clear": 71,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 1,
+    "mode": "clear",
+    "seed": 43,
+    "seconds": [
+      2.9697,
+      3.1039,
+      2.9697
+    ],
+    "medium": {
+      "collision_drops": 0,
+      "captures": 0,
+      "filtered_frames": 0,
+      "half_duplex_drops": 0,
+      "cca_scans": 62,
+      "cca_busy": 0,
+      "cca_clear": 62,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 1,
+    "mode": "binary",
+    "seed": 41,
+    "seconds": [
+      2.9697,
+      11.4079,
+      15.6779
+    ],
+    "medium": {
+      "collision_drops": 17,
+      "captures": 0,
+      "filtered_frames": 0,
+      "half_duplex_drops": 4,
+      "cca_scans": 82,
+      "cca_busy": 0,
+      "cca_clear": 82,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 1,
+    "mode": "binary",
+    "seed": 42,
+    "seconds": [
+      7.2139,
+      7.1397,
+      2.9697
+    ],
+    "medium": {
+      "collision_drops": 16,
+      "captures": 0,
+      "filtered_frames": 0,
+      "half_duplex_drops": 7,
+      "cca_scans": 87,
+      "cca_busy": 0,
+      "cca_clear": 87,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 1,
+    "mode": "binary",
+    "seed": 43,
+    "seconds": [
+      18.3983,
+      30.1883,
+      10.0252
+    ],
+    "medium": {
+      "collision_drops": 52,
+      "captures": 0,
+      "filtered_frames": 0,
+      "half_duplex_drops": 12,
+      "cca_scans": 180,
+      "cca_busy": 0,
+      "cca_clear": 180,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 1,
+    "mode": "capture",
+    "seed": 41,
+    "seconds": [
+      2.9697,
+      11.4079,
+      15.6779
+    ],
+    "medium": {
+      "collision_drops": 14,
+      "captures": 2,
+      "filtered_frames": 0,
+      "half_duplex_drops": 3,
+      "cca_scans": 79,
+      "cca_busy": 0,
+      "cca_clear": 79,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 1,
+    "mode": "capture",
+    "seed": 42,
+    "seconds": [
+      2.9697,
+      2.9697,
+      7.2897
+    ],
+    "medium": {
+      "collision_drops": 6,
+      "captures": 2,
+      "filtered_frames": 0,
+      "half_duplex_drops": 3,
+      "cca_scans": 62,
+      "cca_busy": 0,
+      "cca_clear": 62,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 1,
+    "mode": "capture",
+    "seed": 43,
+    "seconds": [
+      4.3183,
+      35.7251,
+      16.8583
+    ],
+    "medium": {
+      "collision_drops": 54,
+      "captures": 2,
+      "filtered_frames": 0,
+      "half_duplex_drops": 8,
+      "cca_scans": 147,
+      "cca_busy": 0,
+      "cca_clear": 147,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "clear",
+    "seed": 41,
+    "seconds": [
+      9.3183,
+      6.0156,
+      6.0156
+    ],
+    "medium": {
+      "collision_drops": 0,
+      "captures": 0,
+      "filtered_frames": 17,
+      "half_duplex_drops": 0,
+      "cca_scans": 84,
+      "cca_busy": 0,
+      "cca_clear": 84,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "clear",
+    "seed": 42,
+    "seconds": [
+      6.0156,
+      6.1556,
+      6.1498
+    ],
+    "medium": {
+      "collision_drops": 0,
+      "captures": 0,
+      "filtered_frames": 19,
+      "half_duplex_drops": 0,
+      "cca_scans": 85,
+      "cca_busy": 0,
+      "cca_clear": 85,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "clear",
+    "seed": 43,
+    "seconds": [
+      6.0156,
+      9.4967,
+      9.4767
+    ],
+    "medium": {
+      "collision_drops": 0,
+      "captures": 0,
+      "filtered_frames": 21,
+      "half_duplex_drops": 0,
+      "cca_scans": 83,
+      "cca_busy": 0,
+      "cca_clear": 83,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "binary",
+    "seed": 41,
+    "seconds": [
+      12.9067,
+      14.5098,
+      17.8567
+    ],
+    "medium": {
+      "collision_drops": 14,
+      "captures": 0,
+      "filtered_frames": 19,
+      "half_duplex_drops": 4,
+      "cca_scans": 95,
+      "cca_busy": 0,
+      "cca_clear": 95,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "binary",
+    "seed": 42,
+    "seconds": [
+      89.4167,
+      13.0598,
+      16.5667
+    ],
+    "medium": {
+      "collision_drops": 51,
+      "captures": 0,
+      "filtered_frames": 29,
+      "half_duplex_drops": 19,
+      "cca_scans": 226,
+      "cca_busy": 0,
+      "cca_clear": 226,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "binary",
+    "seed": 43,
+    "seconds": [
+      51.2967,
+      11.8267,
+      12.9667
+    ],
+    "medium": {
+      "collision_drops": 16,
+      "captures": 0,
+      "filtered_frames": 30,
+      "half_duplex_drops": 6,
+      "cca_scans": 140,
+      "cca_busy": 0,
+      "cca_clear": 140,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "capture",
+    "seed": 41,
+    "seconds": [
+      12.9067,
+      14.5098,
+      17.8567
+    ],
+    "medium": {
+      "collision_drops": 11,
+      "captures": 3,
+      "filtered_frames": 19,
+      "half_duplex_drops": 4,
+      "cca_scans": 95,
+      "cca_busy": 0,
+      "cca_clear": 95,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "capture",
+    "seed": 42,
+    "seconds": [
+      6.0156,
+      8.588,
+      10.2856
+    ],
+    "medium": {
+      "collision_drops": 2,
+      "captures": 1,
+      "filtered_frames": 21,
+      "half_duplex_drops": 4,
+      "cca_scans": 88,
+      "cca_busy": 0,
+      "cca_clear": 88,
+      "cca_backoff_ms": 0.0
+    }
+  },
+  {
+    "hops": 2,
+    "mode": "capture",
+    "seed": 43,
+    "seconds": [
+      15.9667,
+      9.6167,
+      16.6367
+    ],
+    "medium": {
+      "collision_drops": 12,
+      "captures": 2,
+      "filtered_frames": 24,
+      "half_duplex_drops": 3,
+      "cca_scans": 103,
+      "cca_busy": 0,
+      "cca_clear": 103,
+      "cca_backoff_ms": 0.0
+    }
+  }
+]

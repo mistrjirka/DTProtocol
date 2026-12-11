@@ -1,5 +1,7 @@
 # DTProtocol on four 433 MHz boards
 
+[Follow-up measurements and fixes](REPAIR.md) cover live route repair, relay timing, watch USB pacing and Linux TCP. The measurements below are the original baseline.
+
 Measured on 11 December 2026 on grammetry. The two Heltecs and watch carried real Linux TCP over one and two RF hops. The RP2040 decoded other nodes, but no other node decoded its transmissions. The four-board line did not converge. The measurements below use three functioning transmitters.
 
 ## Measured application performance

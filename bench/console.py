@@ -10,6 +10,7 @@ import serial
 ports = {}
 buffers = {}
 start = time.monotonic()
+watch_ready = start
 
 
 def log(i, line):
@@ -17,8 +18,20 @@ def log(i, line):
 
 
 def write(i, msg):
-    log(i, "> " + msg)
-    ports[i].write((msg + "\n").encode())
+    global watch_ready
+    packet = (msg + "\n").encode()
+    if i == "6":
+        # Native USB queues only 256 bytes. Consecutive commands could lose
+        # the newline and silently merge with the next route poll.
+        for offset in range(0, len(packet), 96):
+            time.sleep(max(0.0, watch_ready - time.monotonic()))
+            if offset == 0:
+                log(i, "> " + msg)
+            ports[i].write(packet[offset:offset + 96])
+            watch_ready = time.monotonic() + 0.025
+    else:
+        log(i, "> " + msg)
+        ports[i].write(packet)
 
 
 for i in sys.argv[1:]:
