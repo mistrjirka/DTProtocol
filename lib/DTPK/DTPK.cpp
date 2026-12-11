@@ -903,6 +903,15 @@ void DTPK::sendingDeamon()
         _directAckNeighborByLcmmId[lcmmId] = request.target;
 
     bool yieldToRelay = request.packet->type == CRYST_REQ && hasUrgentRouteRepair();
+    if (request.packet->type == DATA_SINGLE)
+    {
+        // Streams with their own transport ACKs can have the next datagram
+        // queued already. Interactive echo and reliable singles wait elsewhere.
+        const auto *data = reinterpret_cast<const DTPKPacketGeneric *>(request.packet);
+        yieldToRelay = data->originalSender == MAC::getInstance()->getId() &&
+                       request.target != data->finalTarget &&
+                       !(data->flags & (DTPK_FLAG_E2E_ACK_REQUESTED | DTPK_FLAG_DEBUG_ECHO));
+    }
     if (request.packet->type == ACK)
     {
         const auto *ack = reinterpret_cast<const DTPKPacketHeader *>(request.packet);

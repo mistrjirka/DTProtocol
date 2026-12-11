@@ -1094,3 +1094,32 @@ def test_silent_direct_link_repairs_before_expiry_and_recovers(size):
         net.run(net.now + 25_000)
         assert net.routes(1)[6] == (6, 1)
         assert _received_payloads(net, 6) == [payload]
+
+
+def test_datagram_burst_leaves_the_relay_one_forwarding_turn():
+    from benchmark_readiness import ObservedNetwork
+
+    class Trace(ObservedNetwork):
+        def _begin_rf_tx(self, sender, tx, start, end, ready, epoch):
+            if not tx.is_link_ack and tx.payload[3:4] == b"\x41":
+                transmissions.append((sender, start, end))
+            return super()._begin_rf_tx(sender, tx, start, end, ready, epoch)
+
+    transmissions = []
+    with Trace(seed=41, tick_ms=10, sf=8, radio_contention=True) as net:
+        for node in (1, 4, 6):
+            net.add_node(node, k_limit=20)
+        for a, b in ((1, 4), (1, 6), (4, 6)):
+            net.add_link(a, b, latency_ms=0, jitter_ms=0)
+        net.rx_blocked.update([(1, 6), (6, 1)])
+        net.run(60_000)
+        assert net.routes(1)[6] == (4, 2)
+        rng = random.Random(41)
+        messages = [rng.randbytes(n) for n in (60, 52, 212, 52)]
+        for data in messages:
+            assert net.send(1, 6, data, timeout_ms=60_000, e2e_ack=False)
+        net.run(90_000)
+        assert _received_payloads(net, 6) == messages
+        assert {tx[0] for tx in transmissions} == {1, 4}
+        for previous, following in zip(transmissions, transmissions[1:]):
+            assert previous[2] <= following[1]
