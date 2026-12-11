@@ -214,6 +214,7 @@ private:
   int channel;
   int spreading_factor;
   float bandwidth;
+  uint32_t jitterState = 1;
   int squelch;
   int power;
   int coding_rate;

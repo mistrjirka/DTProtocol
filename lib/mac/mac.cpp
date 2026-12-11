@@ -83,6 +83,11 @@ MAC::MAC(
     return;
   }
 
+  // SX126x::randomByte enters RX, then standby. Seed once before arming
+  // interrupts. Calling it for retry jitter can abort a live TX or RX.
+  jitterState = (static_cast<uint32_t>(id) << 16) ^ module.random(65536L) ^ micros();
+  if (!jitterState)
+    jitterState = 1;
   module.setDio1Action(setFlag);
   LORANoiseCalibrateAllChannels(true);
   if (!setFrequency(static_cast<uint16_t>(channel)) ||
@@ -197,7 +202,11 @@ uint16_t MAC::getId()
 
 uint32_t MAC::random()
 {
-  return module.random(65000);
+  // xorshift32 for protocol scheduling only, never for secrets.
+  jitterState ^= jitterState << 13;
+  jitterState ^= jitterState >> 17;
+  jitterState ^= jitterState << 5;
+  return jitterState % 65000u;
 }
 
 uint8_t MAC::getNumberOfChannels()
@@ -261,7 +270,7 @@ uint32_t MAC::estimateFrameAirtimeMs(uint16_t frameBytes) const
 
 void MAC::startCarrierBackoff()
 {
-  const uint32_t delayMs = 25u + module.random(226u);
+  const uint32_t delayMs = 25u + random() % 226u;
   carrierBackoffUntil = millis() + delayMs;
 }
 
