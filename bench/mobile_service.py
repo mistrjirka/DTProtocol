@@ -1,0 +1,153 @@
+"""Fixed relays plus four mobile leaves, with an optional static control."""
+import argparse
+import collections
+import concurrent.futures
+import itertools
+import json
+
+from join import JoinNetwork, attach, edges, warm
+from service64 import CASES, Probes
+
+TREE = [(1, 2), (1, 3), (2, 5), (2, 6), (3, 7), (3, 8), (6, 4)]
+ORDER = [1, 2, 5, 6, 4, 7, 8, 3]
+LINE = list(zip(ORDER, ORDER[1:]))
+FIXED = {
+    "tree": TREE,
+    "selective": TREE + [(3, 5), (3, 6)],
+    "dual": TREE + [(3, 5), (3, 6), (2, 7), (2, 8)],
+    "mesh": TREE + [(5, 7), (6, 8), (4, 7)],
+    "ring": LINE + [(3, 1)],
+    "star": [(2, i) for i in range(1, 9) if i != 2],
+    "line": LINE,
+    "dense": list(itertools.combinations(range(1, 9), 2)),
+}
+
+
+def distance(net, src, dst):
+    q = collections.deque([(src, 0)])
+    seen = {src}
+    while q:
+        i, hops = q.popleft()
+        if i == dst:
+            return hops
+        for j in net.neighbors(i):
+            if j not in seen:
+                q.append((j, hops + 1))
+                seen.add(j)
+    return None
+
+
+def schedule(net, row):
+    probes = Probes(net)
+    frames = net.frames_by_type.copy()
+    tx = sum(net.airtime_by_type.values())
+    drops = net.medium_metrics.collision_drops
+    # Fixed schedule. Rotate mobile access points with the seed, never the
+    # workload. At every instant all layouts get the same send opportunities.
+    parents = row["parents"]
+    a, b, c, d = parents
+    ids = {9: 64, 10: 40, 11: 52, 12: 60, 2: 16, 4: 32} if row["layout"] in ("large", "static", "local") else {}
+    relay = ids.get(2, 2)
+    fixed = ids.get(4, 4)
+    events = {
+        100: [(9, a, False), (9, b, True)],
+        200: [(10, c, True)],
+        230: [(10, b, False)],
+        300: [(11, c, False)],
+        335: [(11, c, True)],
+        400: [(12, d, False)],
+        600: [(12, a, True)],
+    }
+    if row["layout"] == "local":
+        # Attach to siblings of the earlier relay, preserving depth.
+        events[100][-1] = (9, 33, True)
+        events[200] = [(10, 21, True)]
+        events[600] = [(12, 31, True)]
+    if row["layout"] == "static":
+        events = {}
+    # Two outage presses and one fade press are intentional. The next
+    # scheduled try comes from the same user, without a store-and-forward app.
+    orders = [[9, 10, 11, 12, 4], [9, 10, 11, 12, 4], [10, 11, 12, 4, 9],
+              [11, 12, 4, 9, 10], [12, 4, 9, 10, 11], [12, 4, 9, 10, 11],
+              [12, 4, 9, 10, 11], [4, 9, 10, 11, 12], [4, 9, 10, 11, 12],
+              [4, 9, 10, 11, 12], [4, 9, 10, 11, 12]]
+    queued = None
+    for t in range(0, 1100, 5):
+        if t:
+            probes.advance(5000)
+        for src, peer, up in events.get(t, []):
+            src = ids.get(src, src)
+            if up and net.get_link(src, peer) is None:
+                attach(net, src, peer)
+            else:
+                net.set_link(src, peer, up)
+        if t in (700, 900) and row["layout"] != "static":
+            net.set_node_up(relay, t == 900)
+            if t == 900 and row["delta"]:
+                net.nodes[relay].command("ENABLE_ROUTE_DELTAS")
+        if queued and t <= 660 and 1 in net.routes(queued):
+            row["held"] = probes.send(queued, 1, "held", timeout=60000, sample=30)
+            queued = None
+        if row.get("hold") and t >= 700:
+            probes.advance(60000)
+            row["held"] = row.get("held")
+            return
+        if t % 20:
+            continue
+        src = orders[t // 100][(t % 100) // 20]
+        src = ids.get(src, src)
+        if row.get("hold") and t == 600:
+            assert src not in probes.pending and 1 not in net.routes(src)
+            queued = src
+            continue
+        hops = distance(net, src, 1)
+        if src in probes.pending:
+            entry = dict(src=src, dst=1, at=t * 1000, label="busy", busy=True)
+            probes.records.append(entry)
+        else:
+            entry = probes.send(src, 1, "fixed" if src == fixed else "mobile", timeout=60000)
+        entry["physical"] = hops
+    probes.advance(90000)
+    row.update(messages=probes.records,
+               frames=dict(net.frames_by_type - frames),
+               tx_ms=round(sum(net.airtime_by_type.values()) - tx),
+               collisions=net.medium_metrics.collision_drops - drops)
+
+
+def trial(job):
+    binary, layout, seed, delta, hold = job
+    parents = [5 + (i + seed - 91) % 4 for i in range(4)]
+    n = 64 if layout in ("large", "static", "local") else 12
+    if n == 64:
+        parents = [32, 20, 26, 30]
+        links = edges(n, "tree") + CASES["equal"][1]
+    else:
+        links = FIXED[layout] + list(zip(range(9, 13), parents))
+    with JoinNetwork(seed=seed, sf=8, binary=binary, tick_ms=25, radio_contention=True) as net:
+        ok, audit = warm(net, n, "mixed", True, True, links)
+        row = dict(seed=seed, delta=delta, layout=layout, parents=parents,
+                   warm=ok, audit=audit, warm_s=net.now / 1000)
+        # Keep slow or congested starts visible instead of selecting only successes.
+        if delta:
+            for i in range(1, n + 1):
+                if any(h > 1 for _, h in net.routes(i).values()):
+                    net.nodes[i].command("ENABLE_ROUTE_DELTAS")
+        if hold:
+            row["hold"] = True
+        schedule(net, row)
+        return row
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--binary", default="simulator/cpp/build-audit/dtprotocol_host_node")
+    p.add_argument("--workers", type=int, default=12)
+    p.add_argument("--seeds", nargs="+", type=int, default=[91, 92, 93, 94])
+    p.add_argument("--layouts", nargs="+", choices=list(FIXED) + ["large", "static", "local"], default=list(FIXED))
+    p.add_argument("--hold", action="store_true", help="defer return message up to 60 s for a route")
+    args = p.parse_args()
+    jobs = [(args.binary, layout, seed, delta, args.hold)
+            for seed in args.seeds for layout in args.layouts for delta in ((True,) if args.hold else (True, False))]
+    with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
+        for fut in concurrent.futures.as_completed([pool.submit(trial, j) for j in jobs]):
+            print(json.dumps(fut.result()), flush=True)

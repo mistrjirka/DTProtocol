@@ -43,8 +43,8 @@ def attach(net, a, b):
         net.rx_dbm[i, j] = -55 - random.Random(net.seed * 100000 + i * 100 + j).randrange(14)
 
 
-def warm(net, n, kind, quiet, bootstrap):
-    links = edges(n, kind)
+def warm(net, n, kind, quiet, bootstrap, links=None):
+    links = edges(n, kind) if links is None else links
     for i in range(1, n + 1):
         net.add_node(i, k_limit=20)
     for a, b in links:

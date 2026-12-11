@@ -1,5 +1,7 @@
 # DTProtocol on four 433 MHz boards
 
+[Message service, relay failures and mobility](SERVICE.md) compares 64-node routes and eight mixed-network layouts.
+
 [Adding one node to a running mesh](JOIN.md) estimates first-message delay, routing airtime and the impact on existing traffic up to 64 → 65 nodes.
 
 [Follow-up measurements and fixes](REPAIR.md) cover live route repair, relay timing, watch USB pacing and Linux TCP. The measurements below are the original baseline.
