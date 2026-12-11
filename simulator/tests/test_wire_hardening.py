@@ -620,3 +620,34 @@ def test_missed_delta_repaired_by_unicast():
         net.run(300_000)
         assert 4 not in net.routes(1)
         assert net.routes(1)[3] == (2, 2)
+
+
+def test_delta_restart_and_partial_snapshot_interleaving():
+    """Versions can repeat after restart. Only a full table starts a new epoch."""
+    with CppNetwork(seed=953, tick_ms=25) as net:
+        net.add_node(2)
+        net.nodes[2].command("ENABLE_ROUTE_DELTAS")
+
+        def inject(frame):
+            _inject_when_receiving(net, 2, 1, 0, frame)
+
+        def delta(pid, epoch, base, version, destination):
+            return struct.pack("<BHBHIIHHB", 0, pid, 0x4A, epoch, version,
+                               base, destination, 11, 1)
+
+        inject(_cryst_records_frame(1, 7, 1, 0, 1, [(5, 11, 1)]))
+        # The skipEpoch counterexample from RouteDelta.tla.
+        inject(delta(2, 8, 1, 2, 6))
+        assert net.routes(2) == {1: (1, 1), 5: (1, 2)}
+        inject(_cryst_records_frame(3, 8, 1, 0, 1, [(7, 11, 1)]))
+        inject(delta(4, 7, 1, 2, 5))
+        assert net.routes(2) == {1: (1, 1), 7: (1, 2)}
+
+        # A newer incomplete full snapshot must survive a valid delta that
+        # skips an intermediate version. The last chunk then replaces it.
+        inject(_cryst_records_frame(5, 8, 4, 0, 2, [(9, 11, 1)]))
+        inject(delta(6, 8, 1, 3, 6))
+        assert net.routes(2) == {1: (1, 1), 7: (1, 2), 6: (1, 2)}
+        inject(_cryst_records_frame(7, 8, 4, 1, 2, [(10, 11, 2)]))
+        inject(delta(8, 8, 1, 3, 6))
+        assert net.routes(2) == {1: (1, 1), 9: (1, 2), 10: (1, 3)}

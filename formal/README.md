@@ -4,9 +4,9 @@ TLA+ found a real restart defect in the advertised-route feasibility rule.
 Persisting the advertised bounds removes that counterexample in the checked
 model. This is a bounded safety result, not a proof of the complete firmware.
 
-## Result
+## Original routing checks
 
-TLC 1.7.4 checked these four configurations. Exact tool/model fingerprints and
+The TLA+ tools 1.7.4 release checked these four original configurations. Exact tool/model fingerprints and
 counts are in [results.json](results.json).
 
 | Configuration | Distinct states | Result |
@@ -52,7 +52,7 @@ original cycle and rejection after restore. The Python
 `test_persistent_routing.py` exercises the full C++ process, storage failure,
 retry, reboot restoration and the runtime source-generation update.
 
-## Model scope
+## Scope of the original loop check
 
 The model explores three nodes, one destination, two destination generations,
 at most two distinct in-flight advertisements, and at most one relay restart.
@@ -74,6 +74,29 @@ The uint16 source sequence has a half-range comparison rule. The native tests
 include ordinary wrap from 65535 to 1. This bounded TLA+ model uses increasing
 integers and does not prove behavior after arbitrarily long disconnection or
 large sequence jumps.
+
+## Incremental routing experiment
+
+The old loop check never inspects versioned tables. It cannot catch a receiver that labels an incorrect table with the current version. [RouteDelta.tla](RouteDelta.tla) checks this second question on one directed link. See also the [invariant comparison and topology tests](../bench/CHURN.md).
+
+| Configuration | Distinct states | TLC result |
+|---|---:|---|
+| Table reconstruction | 1,010,836 | No violation |
+| Ignore the base version | 93,465 before failure | Incorrect table |
+| Ignore the sender generation | 290,031 before failure | Incorrect table |
+| Send a patch despite a simultaneous removal | 36,027 before failure | Incorrect table |
+| Stable link with fair full-table repair | 65,584 | Eventual synchronization |
+| Remove the fairness assumptions | Counterexample | Synchronization can stall forever |
+
+The model tracks two destinations. Each can be absent or have one of two distinct record values. The safety configuration permits three changes, version increments of one or two, one sender restart that reuses version numbers, repeated receiver cache loss and two distinct in-flight messages. Delivery can be delayed, duplicated, reordered or lost. A message carries the full expected answer as reference state for the checker. A delta only reads the one changed record when it updates the simulated receiver.
+
+- **SnapshotEquivalent** requires the installed records to equal the sender's full snapshot at the accepted generation and version. The receiver may still be behind.
+- **CurrentConsistent** requires exact equality with the current sender table whenever both identities match.
+- **Converges** checks eventual synchronization with up to two changes. After the stable phase starts the sender stops changing and the receiver stops expiring. Fairness requires eventual space for a repair, an offer of the latest full table when needed, and eventual delivery when repeatedly enabled. This assumes a functioning repair path. It gives no time limit or guarantee that real queues, timers and radios provide those conditions.
+
+A full snapshot establishes equality. A correct patch changes exactly one record relative to that same base, so all retained records must already equal the target. A mismatched patch cannot affect the table. On that basis, an accepted patch should give the ordinary route selection code the same usable candidate set as the equivalent full snapshot. The [wire tests](../simulator/tests/test_wire_hardening.py) exercise a restart trace from the model, delayed updates during chunk assembly, missed broadcasts and withdrawal.
+
+The two models are separate bounded checks. There is no machine-checked refinement between them or from the C++ implementation. The link model abstracts complete snapshots as atomic, assumes honest immutable versions and omits rollover, real fragment buffers, filtered destinations, HELLO timing, repair queues and replay-cache implementation. A delayed full snapshot after expiry can temporarily restore old information. The invariants do not imply that every physically unreachable destination disappears immediately.
 
 ## Storage contract
 

@@ -15,7 +15,7 @@ class JoinNetwork(ObservedNetwork):
     def _begin_rf_tx(self, sender, tx, start, end, ready, epoch):
         if self.node_up.get(sender) and self.node_epoch[sender] == epoch:
             if self.sense:
-                for peer in self.linked_nodes(sender):
+                for peer in self.neighbors(sender):
                     # Match the runner clock truncation. Rounding up blocks
                     # the immediate ACK of the frame that just ended.
                     local_end = int(end - self.boot_time_ms[peer])

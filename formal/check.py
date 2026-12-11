@@ -14,11 +14,19 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 JAR_VERSION = "1.7.4"
 JAR_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
+LOOP = "Invariant NoRoutingLoop is violated"
+WRONG_TABLE = "Invariant SnapshotEquivalent is violated"
 CASES = (
-    ("route-safety.cfg", False),
-    ("route-nonstrict-negative.cfg", True),
-    ("route-restart-counterexample.cfg", True),
-    ("route-persistent-restart.cfg", False),
+    ("RouteFeasibility", "route-safety.cfg", None),
+    ("RouteFeasibility", "route-nonstrict-negative.cfg", LOOP),
+    ("RouteFeasibility", "route-restart-counterexample.cfg", LOOP),
+    ("RouteFeasibility", "route-persistent-restart.cfg", None),
+    ("RouteDelta", "delta-safety.cfg", None),
+    ("RouteDelta", "delta-skipBase.cfg", WRONG_TABLE),
+    ("RouteDelta", "delta-skipEpoch.cfg", WRONG_TABLE),
+    ("RouteDelta", "delta-omitRemoval.cfg", WRONG_TABLE),
+    ("RouteDelta", "delta-recovery.cfg", None),
+    ("RouteDelta", "delta-unfair.cfg", "Temporal properties were violated"),
 )
 
 
@@ -44,22 +52,23 @@ def main():
     logs = ROOT / "simulator/results/tla"
     logs.mkdir(parents=True, exist_ok=True)
     results = []
-    for config, expect_counterexample in CASES:
+    for model, config, expected_error in CASES:
         started = time.monotonic()
         with tempfile.TemporaryDirectory(prefix="dtp-tlc-") as metadir:
-            cmd = ["java", "-XX:+UseParallelGC", "-Xmx1g", "-jar", str(args.jar.resolve()),
+            cmd = ["java", "-XX:+UseParallelGC", f"-Djava.io.tmpdir={metadir}", "-Xmx1g", "-jar", str(args.jar.resolve()),
                    "-workers", "1", "-config", str(ROOT / "formal" / config),
-                   "-metadir", metadir, str(ROOT / "formal/RouteFeasibility.tla")]
+                   "-metadir", metadir, str(ROOT / "formal" / (model + ".tla"))]
             result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, timeout=args.timeout)
         log = result.stdout
         (logs / (config + ".log")).write_text(log)
-        counterexample = "Invariant NoRoutingLoop is violated" in log
+        expect_counterexample = expected_error is not None
+        counterexample = expect_counterexample and expected_error in log
         success = (result.returncode != 0 and counterexample) if expect_counterexample else (
             result.returncode == 0 and "Model checking completed. No error has been found." in log)
         counts = re.search(r"([\d,]+) states generated, ([\d,]+) distinct states found", log)
         depth = re.search(r"The depth of the complete state graph search is (\d+)", log)
-        row = dict(config=config, expected_counterexample=expect_counterexample,
+        row = dict(model=model, config=config, expected_counterexample=expect_counterexample,
                    counterexample_found=counterexample, passed=success,
                    exit_code=result.returncode, seconds=round(time.monotonic() - started, 3),
                    generated_states=int(counts.group(1).replace(",", "")) if counts else None,
@@ -71,7 +80,10 @@ def main():
             print(log[-6000:], flush=True)
     output = dict(tool_version=JAR_VERSION, tool_sha256=JAR_SHA256,
                   model_sha256=hashlib.sha256((ROOT / "formal/RouteFeasibility.tla").read_bytes()).hexdigest(),
-                  scope="3 nodes, 2 destination generations, 2 distinct in-flight advertisements, at most 1 relay restart; safety only",
+                  delta_model_sha256=hashlib.sha256((ROOT / "formal/RouteDelta.tla").read_bytes()).hexdigest(),
+                  scope="RouteFeasibility: 3 nodes, 1 destination, 2 generations, 2 messages, 1 restart. "
+                        "RouteDelta: 1 link, 2 records, 2 messages, 1 restart, 3 changes for safety "
+                        "or 2 for conditional recovery.",
                   results=results)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(output, indent=2) + "\n")
