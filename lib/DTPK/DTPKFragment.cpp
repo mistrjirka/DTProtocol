@@ -343,7 +343,9 @@ bool DTPK::queueFragmentQuery()
 
 void DTPK::pumpMultipartSend()
 {
-    if (!_multipartSend.active)
+    // Resolve the next fragment only after the actual link outcome. Otherwise
+    // a prequeued fragment can immediately retry the failed branch.
+    if (!_multipartSend.active || !_multipartLcmmIds.empty())
         return;
 
     for (const DTPKPacketRequest &request : _packetRequests)

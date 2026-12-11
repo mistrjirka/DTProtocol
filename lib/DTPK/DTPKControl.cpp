@@ -137,8 +137,7 @@ void DTPK::scheduleSingleRetries()
         if (!resolveRetryRoute(waiting, route, reversePath))
         {
             waiting.routeRepairNeeded = true;
-            waiting.nextRetryAt =
-                _currentTime + singleLinkFailureBackoffMs(waiting.retryCount);
+            // Do not move the fallback deadline forward every scheduler tick.
             continue;
         }
 
@@ -424,17 +423,14 @@ void DTPK::sendCrystRequest(uint16_t neighbor)
 
 void DTPK::sendSeqRequest(uint16_t destination,
                           uint16_t requestedSequence,
-                          bool flood)
+                          bool flood, uint16_t via)
 {
     const uint16_t normalizedSequence =
         requestedSequence == 0 ? 1 : requestedSequence;
-    uint16_t nextHop = BROADCAST;
-    const bool directed =
-        !flood &&
-        _crystDatabase.getRepairNextHop(
-            destination,
-            BROADCAST,
-            nextHop);
+    uint16_t nextHop = via;
+    const bool directed = !flood &&
+        (via != BROADCAST ||
+         _crystDatabase.getRepairNextHop(destination, BROADCAST, nextHop));
 
     for (DTPKPacketRequest &queued : _packetRequests)
     {
@@ -442,7 +438,8 @@ void DTPK::sendSeqRequest(uint16_t destination,
             continue;
         DTPKPacketSeqRequest *existing =
             reinterpret_cast<DTPKPacketSeqRequest *>(queued.packet);
-        if (existing->destination != destination)
+        if (existing->destination != destination ||
+            existing->originalSender != MAC::getInstance()->getId())
             continue;
         if (sequenceNewer(existing->requestedSequence, normalizedSequence))
             return;

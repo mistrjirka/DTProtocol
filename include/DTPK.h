@@ -354,6 +354,13 @@ private:
 
     std::vector<DTPKPacketRequest> _packetRequests;
     uint8_t _repairBurst = 0;
+    // LCMM serializes transmissions. Only one can reserve a turn.
+    uint16_t _relayTurnId = 0;
+    uint16_t _relayFrameBytes = 0;
+    uint32_t _relayTurnStart = 0;
+    uint32_t _relayTurnMs = 0;
+    void repairFailedHop(DTPKPacketWaiting &waiting);
+    bool avoidHop(uint16_t router, uint16_t destination) const;
     std::vector<DTPKPacketWaiting> _packetWaiting;
     std::queue<ReceivedPacket> _packetReceived;
     CrystDatabase _crystDatabase;
@@ -361,7 +368,14 @@ private:
     int32_t _crystRemaining = -1;
     PacketReceivedCallback _recieveCallback;
 
-    std::unordered_map<uint16_t, uint32_t> _lastHeard;
+    struct DirectEvidence
+    {
+        uint32_t heardAt;
+        // Local hint for one destination. Never withdraw advertised routes
+        // on a missed ACK. Positive direct evidence clears this immediately.
+        uint16_t avoidFor;
+    };
+    std::unordered_map<uint16_t, DirectEvidence> _lastHeard;
     std::unordered_map<uint16_t, uint32_t> _lastLivenessProbe;
     // LCMM packet id -> direct next hop. Every successful reliable-unicast ACK
     // is positive bidirectional liveness evidence, not only explicit probes.
@@ -488,7 +502,7 @@ private:
     void sendHello();
     void sendCrystRequest(uint16_t neighbor);
     void sendSeqRequest(uint16_t destination, uint16_t requestedSequence,
-                        bool flood);
+                        bool flood, uint16_t via = BROADCAST);
     void sendNackPacket(uint16_t target, uint16_t from, uint16_t id,
                         uint16_t sourceSequence,
                         uint16_t failedDestination,

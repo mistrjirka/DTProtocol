@@ -6,7 +6,18 @@
 
 std::vector<NeighborRecord> DTPK::getNeighbours()
 {
-    return _crystDatabase.getListOfNeighbours();
+    auto routes = _crystDatabase.getListOfNeighbours();
+    for (auto &entry : routes)
+    {
+        RoutingRecord route{};
+        if (avoidHop(entry.from, entry.id) &&
+            getRouteDetails(entry.id, route))
+        {
+            entry.from = route.router;
+            entry.distance = route.distance;
+        }
+    }
+    return routes;
 }
 
 bool DTPK::getRouteDetails(
@@ -16,6 +27,9 @@ bool DTPK::getRouteDetails(
     const RoutingRecord *route = _crystDatabase.getRouting(destination);
     if (!route)
         return false;
+    if (avoidHop(route->router, destination) &&
+        _crystDatabase.getFeasibleAlternateRoute(destination, route->router, result))
+        return true;
     result = *route;
     return true;
 }
@@ -306,6 +320,44 @@ void DTPK::receivePacket(LCMMPacketDataReceive *packet, uint32_t size)
             static_cast<size_t>(size - sizeof(LCMMDataHeader))});
 }
 
+bool DTPK::avoidHop(uint16_t router, uint16_t destination) const
+{
+    const auto it = _lastHeard.find(router);
+    return it != _lastHeard.end() && it->second.avoidFor == destination;
+}
+
+void DTPK::repairFailedHop(DTPKPacketWaiting &waiting)
+{
+    waiting.routeRepairNeeded = true;
+    waiting.failedRouter = waiting.lastRouter;
+    waiting.nextRetryAt = _currentTime + singleLinkFailureBackoffMs(waiting.retryCount);
+
+    // One directed sequence request after link retries and a full missed
+    // HELLO interval. Keep the primary and all persistent bounds intact.
+    const uint16_t failed = waiting.lastRouter;
+    auto heard = _lastHeard.find(failed);
+    if (heard == _lastHeard.end() || MAC::getInstance()->getFallbackDutyCyclePercent() ||
+        static_cast<uint32_t>(_currentTime - heard->second.heardAt) <
+            HELLO_PERIOD_MS + HELLO_JITTER_MS)
+        return;
+    const auto *current = _crystDatabase.getRouting(waiting.target);
+    if (!current || current->router != failed)
+        return;
+    heard->second.avoidFor = waiting.target;
+    RoutingRecord alternate{};
+    uint16_t via = BROADCAST;
+    if (!_crystDatabase.getFeasibleAlternateRoute(waiting.target, failed, alternate) &&
+        _crystDatabase.getRepairNextHop(waiting.target, failed, via))
+    {
+        // Never flood speculatively. Give the sequence update and returning
+        // snapshot one HELLO period before trying the failed hop again.
+        const uint16_t next = static_cast<uint16_t>(current->sequence + 1u);
+        sendSeqRequest(waiting.target, next ? next : 1, false, via);
+        waiting.nextRetryAt = _currentTime + std::max<uint32_t>(
+            singleLinkFailureBackoffMs(waiting.retryCount), HELLO_PERIOD_MS);
+    }
+}
+
 void DTPK::receiveAck(uint16_t id, bool success)
 {
     DTPK *self = DTPK::getInstance();
@@ -313,11 +365,26 @@ void DTPK::receiveAck(uint16_t id, bool success)
         return;
 
     self->_currentTime = millis();
+    if (self->_relayTurnId != 0 && self->_relayTurnId == id)
+    {
+        self->_relayTurnId = 0;
+        if (success)
+        {
+            // Both peers can start at the same instant. Leave time for one
+            // forwarded frame, a link ACK and two carrier checks.
+            MAC *mac = MAC::getInstance();
+            self->_relayTurnStart = self->_currentTime;
+            self->_relayTurnMs = mac->estimateFrameAirtimeMs(self->_relayFrameBytes) +
+                mac->estimateFrameAirtimeMs(MAC_OVERHEAD + sizeof(LCMMPacketResponse) +
+                                            sizeof(uint16_t)) + 80u;
+        }
+    }
     if (self->_localNoE2ELcmmId == id)
         self->_localNoE2ELcmmId = 0;
     auto multipart = self->_multipartLcmmIds.find(id);
     if (multipart != self->_multipartLcmmIds.end())
     {
+        const uint8_t marker = multipart->second;
         self->_multipartLcmmIds.erase(multipart);
         if (self->_multipartSend.active)
         {
@@ -330,7 +397,14 @@ void DTPK::receiveAck(uint16_t id, bool success)
                     self->_multipartSend.sourceSequence,
                     self->_multipartSend.target);
                 if (waiting)
-                    waiting->routeRepairNeeded = true;
+                {
+                    self->repairFailedHop(*waiting);
+                    // Preserve the same identity and retry the missing index.
+                    if (marker && self->_multipartSend.nextInitialFragment == marker)
+                        --self->_multipartSend.nextInitialFragment;
+                    else if (marker)
+                        self->_multipartSend.retransmit[marker - 1u] = 1;
+                }
             }
         }
     }
@@ -366,11 +440,7 @@ void DTPK::receiveAck(uint16_t id, bool success)
             waiting.retryQueued = false;
             if (!success)
             {
-                waiting.routeRepairNeeded = true;
-                waiting.failedRouter = waiting.lastRouter;
-                waiting.nextRetryAt =
-                    self->_currentTime +
-                    self->singleLinkFailureBackoffMs(waiting.retryCount);
+                self->repairFailedHop(waiting);
             }
             else
             {

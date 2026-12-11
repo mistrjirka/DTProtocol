@@ -452,7 +452,7 @@ void DTPK::noteHeard(uint16_t neighbor)
 {
     if (neighbor == 0 || neighbor == MAC::getInstance()->getId())
         return;
-    _lastHeard[neighbor] = _currentTime;
+    _lastHeard[neighbor] = {_currentTime, 0};
     _lastLivenessProbe.erase(neighbor);
 }
 
@@ -465,7 +465,7 @@ void DTPK::expireNeighbours()
     {
         const uint16_t neighbor = entry.first;
         const uint32_t age =
-            static_cast<uint32_t>(_currentTime - entry.second);
+            static_cast<uint32_t>(_currentTime - entry.second.heardAt);
         // In a lossy half-duplex network, even several unanswered reliable
         // probes are not proof that the neighbour disappeared.  Probes repair
         // state and can prove liveness when they succeed; only sustained lack
@@ -696,6 +696,8 @@ void DTPK::sendingDeamon()
     if (LCMM::getInstance()->isSending())
         return;
 
+    if (static_cast<uint32_t>(_currentTime - _relayTurnStart) >= _relayTurnMs)
+        _relayTurnMs = 0;
     const size_t none = _packetRequests.size();
     size_t response = none;
     size_t repair = none;
@@ -706,6 +708,9 @@ void DTPK::sendingDeamon()
         if (request.timeLeftToSend > 0)
             continue;
         const DTPKPacketType type = request.packet->type;
+        if (_relayTurnMs && request.queueClass != TX_RESPONSE &&
+            request.failurePreviousHop == 0)
+            continue;
         bool relayedApplication = false;
         bool immediateApplicationResponse = false;
         if (type == DATA_SINGLE)
@@ -718,7 +723,8 @@ void DTPK::sendingDeamon()
                 (generic->flags & DTPK_FLAG_DEBUG_ECHO) != 0;
         }
         const bool urgentCrystRequest =
-            type == CRYST_REQ && hasUrgentRouteRepair();
+            type == CRYST_REQ && hasUrgentRouteRepair() &&
+            !_lastLivenessProbe.count(request.target);
         if (hasOutstandingEndToEndAck() &&
             !maySendDuringEndToEndWait(type) &&
             !urgentCrystRequest &&
@@ -793,6 +799,11 @@ void DTPK::sendingDeamon()
               LCMM_LINK_ACK_WAIT_MS,
               std::max<int32_t>(1, request.timeout)))
         : static_cast<uint32_t>(std::max<int32_t>(1, request.timeout));
+    // One stale probe can block the radio longer than its 10 s cooldown.
+    // Yield to other peers between probes. Keep all retries on isolated links.
+    const bool backgroundProbe =
+        request.packet->type == CRYST_REQ && _lastHeard.size() > 1 &&
+        _lastLivenessProbe.count(request.target);
     const uint16_t lcmmId = LCMM::getInstance()->sendPacketSingle(
         request.lcmmAck,
         request.target,
@@ -800,7 +811,7 @@ void DTPK::sendingDeamon()
         static_cast<uint8_t>(request.size),
         DTPK::receiveAck,
         lcmmTimeout,
-        5);
+        backgroundProbe ? 1 : 5);
 
     if (lcmmId == 0)
     {
@@ -890,6 +901,22 @@ void DTPK::sendingDeamon()
 
     if (request.lcmmAck && request.target != BROADCAST)
         _directAckNeighborByLcmmId[lcmmId] = request.target;
+
+    bool yieldToRelay = request.packet->type == CRYST_REQ && hasUrgentRouteRepair();
+    if (request.packet->type == ACK)
+    {
+        const auto *ack = reinterpret_cast<const DTPKPacketHeader *>(request.packet);
+        yieldToRelay = ack->originalSender == MAC::getInstance()->getId() &&
+                       request.target != ack->finalTarget;
+    }
+    if (request.packet->type == SEQ_REQ && request.target != BROADCAST &&
+        hasUrgentRouteRepair())
+    {
+        // A pending HELLO otherwise starts as the repair request is relayed.
+        const auto *seq = reinterpret_cast<const DTPKPacketSeqRequest *>(request.packet);
+        yieldToRelay = seq->originalSender == MAC::getInstance()->getId() &&
+                       seq->destination != request.target;
+    }
     if (_multipartSend.active &&
         (request.packet->type == DATA_FRAGMENT ||
          request.packet->type == FRAGMENT_QUERY))
@@ -908,9 +935,19 @@ void DTPK::sendingDeamon()
                     reinterpret_cast<const DTPKPacketFragment *>(
                         request.packet);
                 marker = static_cast<uint8_t>(fragment->fragmentIndex + 1u);
+                yieldToRelay = request.target != multipart->finalTarget;
             }
+            auto *waiting = findWaitingPacket(multipart->id, multipart->sourceSequence,
+                                              multipart->finalTarget);
+            if (waiting)
+                waiting->lastRouter = request.target;
             _multipartLcmmIds[lcmmId] = marker;
         }
+    }
+    if (yieldToRelay)
+    {
+        _relayTurnId = lcmmId;
+        _relayFrameBytes = MAC_OVERHEAD + LCMM_OVERHEAD + request.size;
     }
 
     if (request.failurePreviousHop != 0 &&

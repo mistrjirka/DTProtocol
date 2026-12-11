@@ -1064,3 +1064,33 @@ def test_fatal_relay_submission_nacks_source_and_uses_alternate_route():
         assert 2 in net.source_routers and 4 in net.source_routers
         assert _received_payloads(net, 3) == [payload]
         assert sum(result == 1 for result, _ping in net.app_acks(1)) == 1
+
+
+@pytest.mark.parametrize("size", [48, 512])
+def test_silent_direct_link_repairs_before_expiry_and_recovers(size):
+    from benchmark_readiness import ObservedNetwork
+
+    payload = random.Random(1223).randbytes(size)
+    with ObservedNetwork(
+        seed=41, tick_ms=20, sf=8, radio_contention=True
+    ) as net:
+        for node in (1, 4, 6):
+            net.add_node(node, k_limit=20)
+        for a, b in ((1, 4), (1, 6), (4, 6)):
+            net.add_link(a, b, latency_ms=0, jitter_ms=0)
+        net.run(60_000)
+        assert net.routes(1)[6] == (6, 1)
+        # Keep the RF energy. Only the two endpoints ignore each other.
+        net.rx_blocked.update([(1, 6), (6, 1)])
+        assert net.send(1, 6, payload, timeout_ms=90_000, e2e_ack=True)
+        for _ in range(90):
+            net.run(net.now + 1000)
+            if net.app_acks(1):
+                break
+        assert _received_payloads(net, 6) == [payload]
+        assert [ok for ok, _ in net.app_acks(1)] == [1]
+        assert net.routes(1)[6] == (4, 2)
+        net.rx_blocked.clear()
+        net.run(net.now + 25_000)
+        assert net.routes(1)[6] == (6, 1)
+        assert _received_payloads(net, 6) == [payload]

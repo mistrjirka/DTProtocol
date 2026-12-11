@@ -287,10 +287,8 @@ bool DTPK::resolveRoute(
     RoutingRecord &result,
     bool &fromReversePath) const
 {
-    const RoutingRecord *selected = _crystDatabase.getRouting(destination);
-    if (selected && selected->distance < maxDistanceExclusive)
+    if (getRouteDetails(destination, result) && result.distance < maxDistanceExclusive)
     {
-        result = *selected;
         fromReversePath = false;
         return true;
     }
