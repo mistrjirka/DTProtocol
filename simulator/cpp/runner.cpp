@@ -215,6 +215,11 @@ int main() {
                 std::cout << "ECHO " << (debug_echo_enabled ? 1 : 0)
                           << ' ' << debug_echo_suffix.size() << '\n';
                 done();
+            } else if (command == "CARRIER_UNTIL") {
+                uint64_t end_ms = 0;
+                in >> end_ms;
+                hostsim::carrier_until(end_ms);
+                done();
             } else if (command == "MAC_RESULT") {
                 unsigned result = 0;
                 uint32_t wait_ms = 0;

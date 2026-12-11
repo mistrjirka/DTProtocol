@@ -22,6 +22,8 @@ uint64_t g_next_tx_token = 1;
 uint8_t g_next_send_result = MAC_SEND_OK;
 uint32_t g_next_send_elapsed_ms = 0;
 uint64_t g_forced_wait_until_ms = 0;
+uint64_t g_carrier_until_ms = 0;
+uint64_t g_backoff_until_ms = 0;
 float g_duty_cycle_percent = 0.0f;
 uint64_t g_duty_until_ms = 0;
 uint8_t g_spreading_factor = 9;
@@ -85,6 +87,15 @@ uint8_t MAC::sendData(uint16_t target, unsigned char *data,
     if (g_duty_cycle_percent > 0.0f && g_duty_until_ms > g_now_ms)
         return MAC_SEND_DUTY_CYCLE;
 
+    // Optional host-only observation of an already active RF carrier.
+    // Test at submission, before starting the simulated TX setup interval.
+    if (g_now_ms < g_backoff_until_ms)
+        return MAC_SEND_CHANNEL_BUSY_TIMEOUT;
+    if (g_now_ms < g_carrier_until_ms) {
+        g_backoff_until_ms = g_now_ms + 20u + ::random(25, 251);
+        return MAC_SEND_CHANNEL_BUSY_TIMEOUT;
+    }
+
     g_now_ms += g_next_send_elapsed_ms;
     g_next_send_elapsed_ms = 0;
     active_tx_token_ = hostsim::enqueue_tx(target, data, size);
@@ -109,7 +120,7 @@ uint8_t MAC::sendData(uint16_t target, unsigned char *data,
 
 uint32_t MAC::getTransmitWaitMs() const {
     return std::max(
-        remaining_wait(g_forced_wait_until_ms),
+        std::max(remaining_wait(g_forced_wait_until_ms), remaining_wait(g_backoff_until_ms)),
         remaining_wait(g_duty_until_ms));
 }
 
@@ -209,6 +220,7 @@ void reset(uint16_t, uint64_t seed) {
     g_next_send_result = MAC_SEND_OK;
     g_next_send_elapsed_ms = 0;
     g_forced_wait_until_ms = 0;
+    g_carrier_until_ms = g_backoff_until_ms = 0;
     g_duty_cycle_percent = 0.0f;
     g_duty_until_ms = 0;
     g_spreading_factor = 9;
@@ -235,6 +247,10 @@ void set_phy(uint8_t spreading_factor, float bandwidth_khz,
         coding_rate_denominator >= 5 && coding_rate_denominator <= 8
             ? coding_rate_denominator
             : 7;
+}
+
+void carrier_until(uint64_t end_ms) {
+    g_carrier_until_ms = std::max(g_carrier_until_ms, end_ms);
 }
 
 void set_next_send_result(uint8_t result, uint32_t wait_ms) {

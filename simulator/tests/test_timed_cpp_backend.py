@@ -127,3 +127,36 @@ def test_scenario_cpp_uses_timed_backend_and_still_delivers_acknowledged_data():
         assert packet_id != 0
         net.run(start + 15_000)
         assert any(result == 1 for result, _ping in net.app_acks(1))
+
+
+@requires_cpp
+def test_carrier_defers_queued_tx_and_silence_releases_it():
+    with TimedSharedCppNetwork(seed=172, sf=8, tick_ms=10) as net:
+        net.add_node(1)
+        net.nodes[1].command("CARRIER_UNTIL 8000")
+        net.nodes[1].command("CARRIER_UNTIL 2000")
+        net.run(7990)
+        assert not net.rf_metrics.tx_frames
+        net.run(9500)
+        assert net.rf_metrics.tx_frames
+
+
+@requires_cpp
+def test_late_join_carrier_does_not_block_link_ack():
+    sys.path.insert(0, str(SIM_ROOT.parent / "bench"))
+    try:
+        from join import JoinNetwork, attach
+    finally:
+        sys.path.pop(0)
+    with JoinNetwork(seed=91, sf=8, tick_ms=25, radio_contention=True) as net:
+        net.add_node(1)
+        net.run(60000)
+        net.add_node(2)
+        attach(net, 1, 2)
+        net.run(90000)
+        assert net.routes(2)[1] == (1, 1)
+        assert net.send(2, 1, b"one hop", timeout_ms=10000, e2e_ack=True)
+        net.run(93000)
+        assert [ok for ok, _ in net.app_acks(2)] == [1]
+        assert net.frames_by_type["DATA_SINGLE"] == 1
+        assert net.frames_by_type["E2E_ACK"] == 1

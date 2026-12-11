@@ -1,0 +1,5 @@
+{"n": 16, "kind": "dense", "seed": 91, "scenario": "warm", "tick": 25, "sense": true, "quiet": true, "warm": false, "audit": {"correct": false, "missing": 14}, "warm_s": 360.0, "duration": 180, "bootstrap": false}
+{"n": 16, "kind": "dense", "seed": 92, "scenario": "warm", "tick": 25, "sense": true, "quiet": true, "warm": false, "audit": {"correct": false, "missing": 11}, "warm_s": 360.0, "duration": 180, "bootstrap": false}
+{"n": 16, "kind": "dense", "seed": 93, "scenario": "warm", "tick": 25, "sense": true, "quiet": true, "warm": false, "audit": {"correct": false, "missing": 25}, "warm_s": 360.0, "duration": 180, "bootstrap": false}
+{"n": 16, "kind": "dense", "seed": 94, "scenario": "warm", "tick": 25, "sense": true, "quiet": true, "warm": false, "audit": {"correct": false, "missing": 9}, "warm_s": 360.0, "duration": 180, "bootstrap": false}
+{"n": 16, "kind": "dense", "seed": 95, "scenario": "warm", "tick": 25, "sense": true, "quiet": true, "warm": false, "audit": {"correct": false, "missing": 16}, "warm_s": 360.0, "duration": 180, "bootstrap": false}

@@ -21,6 +21,10 @@ void set_duty_cycle_percent(float percent, uint32_t initial_wait_ms = 0);
 void set_phy(uint8_t spreading_factor, float bandwidth_khz,
              uint8_t coding_rate_denominator);
 
+// Optional strong RF signal in local MCU milliseconds. Overlapping signals
+// keep the channel busy until the last one ends.
+void carrier_until(uint64_t end_ms);
+
 // Force the next MAC::sendData() call to return a specific MACSendResult.
 // wait_ms models a non-blocking carrier/duty policy deadline for tests.
 void set_next_send_result(uint8_t result, uint32_t wait_ms = 0);
