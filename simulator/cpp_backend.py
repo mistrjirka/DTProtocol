@@ -175,8 +175,9 @@ class CppNodeProcess:
         data = payload.hex() if payload else "-"
         return self.command(f"INJECT {int(now_ms)} {sender} {target} {data}")
 
-    def phy_done(self, now_ms: float, token: int) -> List[Tx]:
-        return self.command(f"PHYDONE {int(now_ms)} {token}")
+    def phy_done(self, now_ms: float, token: int, duty_until_ms: int = 0) -> List[Tx]:
+        deadline = f" {duty_until_ms}" if duty_until_ms else ""
+        return self.command(f"PHYDONE {int(now_ms)} {token}{deadline}")
 
     def send_and_collect(
         self,

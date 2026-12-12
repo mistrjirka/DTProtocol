@@ -47,11 +47,16 @@ class CppSimNetwork(CppNetwork):
         self.rf_metrics.rf_delivered += 1
         self._handle_txs(receiver, txs, self.now)
 
+    def _rf_duty_deadline(self, sender: int) -> int:
+        return 0
+
     def _phy_done(self, sender: int, sender_epoch: int, token: int) -> None:
         if (not self.node_up.get(sender, False) or
                 self.node_epoch.get(sender, 0) != sender_epoch):
             return
-        txs = self.nodes[sender].phy_done(self._local_time(sender), token)
+        txs = self.nodes[sender].phy_done(
+            self._local_time(sender), token, self._rf_duty_deadline(sender)
+        )
         self._handle_txs(sender, txs, self.now)
 
     def routes(self, node_id: int) -> Dict[int, Tuple[int, int]]:

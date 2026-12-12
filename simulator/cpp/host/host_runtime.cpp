@@ -203,8 +203,12 @@ bool MAC::hostInject(uint16_t sender, uint16_t target,
     return true;
 }
 
-void MAC::hostPhyDone(uint64_t token) {
+void MAC::hostPhyDone(uint64_t token, uint64_t duty_until_ms) {
     if (state_ != SENDING || token != active_tx_token_) return;
+    // Timed adapters know the RF start, including channel scan and TX setup.
+    // Charge that delay before the completion callback can enqueue more work.
+    if (g_duty_cycle_percent > 0.0f)
+        g_duty_until_ms = std::max(g_duty_until_ms, duty_until_ms);
     state_ = RECEIVING;
     active_tx_token_ = 0;
     if (transmit_done_) transmit_done_();
@@ -283,8 +287,8 @@ bool inject_frame(uint16_t sender, uint16_t target,
     return MAC::getInstance() && MAC::getInstance()->hostInject(sender, target, payload);
 }
 
-void phy_done(uint64_t token) {
-    if (MAC::getInstance()) MAC::getInstance()->hostPhyDone(token);
+void phy_done(uint64_t token, uint64_t duty_until_ms) {
+    if (MAC::getInstance()) MAC::getInstance()->hostPhyDone(token, duty_until_ms);
 }
 
 } // namespace hostsim

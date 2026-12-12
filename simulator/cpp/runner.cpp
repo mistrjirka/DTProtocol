@@ -251,10 +251,11 @@ int main() {
                     service_protocol_once(initialized);
                 done();
             } else if (command == "PHYDONE") {
-                uint64_t now = 0, token = 0;
+                uint64_t now = 0, token = 0, duty_until_ms = 0;
                 in >> now >> token;
+                in >> duty_until_ms;  // Optional absolute MCU-local deadline.
                 hostsim::set_time_ms(now);
-                hostsim::phy_done(token);
+                hostsim::phy_done(token, duty_until_ms);
                 // TX-done callbacks can hand an ACKed DATA packet upward or
                 // release LCMM. Service that work in the same firmware turn.
                 service_protocol_once(initialized);

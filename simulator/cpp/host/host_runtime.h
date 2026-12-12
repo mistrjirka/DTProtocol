@@ -35,7 +35,7 @@ void set_next_send_elapsed_ms(uint32_t elapsed_ms);
 bool pop_tx(TxFrame &frame);
 bool inject_frame(uint16_t sender, uint16_t target,
                   const std::vector<uint8_t> &payload);
-void phy_done(uint64_t token);
+void phy_done(uint64_t token, uint64_t duty_until_ms = 0);
 uint64_t enqueue_tx(uint16_t target, const unsigned char *data, uint8_t size);
 
 } // namespace hostsim
