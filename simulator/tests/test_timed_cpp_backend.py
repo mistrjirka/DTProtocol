@@ -224,3 +224,22 @@ def test_confirmed_message_can_expire_while_waiting_for_a_busy_radio():
         assert net.send(1, 2, b"fresh", timeout_ms=10000, e2e_ack=True)
         net.run(95000)
         assert [ok for ok, _ in net.app_acks(1)] == [0, 1]
+
+
+@requires_cpp
+def test_timed_duty_wait_stays_in_mac_until_actual_rf_deadline():
+    # A nonzero boot epoch catches sending a global deadline to the MCU.
+    with TimedSharedCppNetwork(seed=105, sf=8, tick_ms=10, duty_cycle_percent=50,
+                               radio_contention=True, carrier_sense=True) as net:
+        net.run(120000)
+        for node in (4, 6):
+            net.add_node(node, mobile_hint=node == 6)
+        net.add_link(4, 6, latency_ms=0, jitter_ms=0)
+        net.run(180000)
+        assert 6 in net.routes(4)
+        for i in range(10):
+            assert net.send(4, 6, bytes(range(183)) + bytes([i]), 30000, True)
+            net.run(net.now + 3000)
+        assert sum(ok for ok, _ in net.app_acks(4)) >= 5
+        # The environment must never need to postpone an already committed TX.
+        assert net.rf_metrics.regulatory_deferrals == 0

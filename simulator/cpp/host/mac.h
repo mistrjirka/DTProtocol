@@ -68,7 +68,7 @@ public:
 
     bool hostInject(uint16_t sender, uint16_t target,
                     const std::vector<uint8_t> &payload);
-    void hostPhyDone(uint64_t token);
+    void hostPhyDone(uint64_t token, uint64_t duty_until_ms = 0);
 
 private:
     explicit MAC(uint16_t id);

@@ -33,6 +33,7 @@ capacity oracle under ``radio_contention=True``; TimedSharedPythonNetwork remain
 the production-CCA model for those experiments.
 """
 
+import math
 from typing import Dict
 
 from environment import MAC_OVERHEAD
@@ -75,6 +76,14 @@ class TimedSharedCppNetwork(SharedCppNetwork):
         if not super().frame_start_valid(sender, receiver):
             return False
         return self.now + 1e-9 >= self._radio_rx_ready_at.get(receiver, 0.0)
+
+    def _rf_duty_deadline(self, sender: int) -> int:
+        # The runner starts its timer at submission. Use the actual RF start
+        # so a pending frame stays cancellable until its legal send time.
+        if self.duty_cycle_percent <= 0:
+            return 0
+        return max(0, math.ceil(self._tx_policy_until.get(sender, 0.0)
+                                - self.boot_time_ms[sender]))
 
     def _start_tx(self, sender, tx, at):
         """Schedule clear-channel CCA + TX setup before physical RF begins."""

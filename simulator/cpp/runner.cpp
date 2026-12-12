@@ -251,10 +251,11 @@ int main() {
                     service_protocol_once(initialized);
                 done();
             } else if (command == "PHYDONE") {
-                uint64_t now = 0, token = 0;
+                uint64_t now = 0, token = 0, duty_until_ms = 0;
                 in >> now >> token;
+                in >> duty_until_ms;  // Optional absolute MCU-local deadline.
                 hostsim::set_time_ms(now);
-                hostsim::phy_done(token);
+                hostsim::phy_done(token, duty_until_ms);
                 // TX-done callbacks can hand an ACKed DATA packet upward or
                 // release LCMM. Service that work in the same firmware turn.
                 service_protocol_once(initialized);
@@ -368,6 +369,27 @@ int main() {
                 uint32_t interval = 0;
                 in >> interval;
                 DTPK::getInstance()->setTableRequestInterval(interval);
+                done();
+            } else if (command == "RESPONSE_WINDOW") {
+                uint32_t cap = 0;
+                bool repeated = false;
+                in >> cap >> repeated;
+                DTPK::getInstance()->setResponseWindow(cap, repeated);
+                done();
+            } else if (command == "BEACON_GUARD") {
+                uint32_t guard = 0, cap = 0;
+                bool bursts = false;
+                in >> guard >> cap >> bursts;
+                DTPK::getInstance()->setBeaconGuard(guard, cap, bursts);
+                done();
+            } else if (command == "FRESH_TIES") {
+                DTPK::getInstance()->preferFreshTies(true);
+                done();
+            } else if (command == "CHECK_ATTACHMENT") {
+                DTPK::getInstance()->checkAttachment();
+                done();
+            } else if (command == "SIGNAL_HANDOFF") {
+                DTPK::getInstance()->signalHandoff();
                 done();
             } else if (command == "DEFER_LINK_ACK") {
                 int enabled = 0;

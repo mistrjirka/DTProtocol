@@ -402,6 +402,38 @@ void DTPK::repairFailedHop(DTPKPacketWaiting &waiting)
     }
 }
 
+#ifdef HOST_SIM
+void DTPK::finishResponseWindow(bool success)
+{
+    _responseId = 0;
+    if (!success) return;
+    // Keep only the last successful DATA and ACK. A relay alternates the
+    // two directions. Retries of one application message do not form a stream.
+    auto &previous = _completed[_responseAck ? 1 : 0];
+    const bool repeated = previous.source == _pendingFlow.source &&
+        previous.target == _pendingFlow.target && previous.nextHop == _pendingFlow.nextHop &&
+        previous.sequence == _pendingFlow.sequence && previous.message != _pendingFlow.message &&
+        uint32_t(_currentTime - previous.at) < 8000u;
+    previous = _pendingFlow;
+    previous.at = _currentTime;
+    // Never extend a running hold. Check beacon age before opening a new
+    // window, so the guard cannot release a HELLO mid-response.
+    if ((_repeatedResponses && !repeated) || uint32_t(_currentTime - _responseAt) < _responseMs ||
+        uint32_t(_currentTime - _lastBeacon) >= _responseCap) return;
+
+    MAC *mac = MAC::getInstance();
+    const bool relayed = previous.target != previous.nextHop || previous.source != mac->getId();
+    const uint32_t link = mac->estimateFrameAirtimeMs(
+        MAC_OVERHEAD + sizeof(LCMMPacketResponse) + sizeof(uint16_t));
+    // Budget a relay exchange and the following data turn. Cap at slow SF.
+    _responseAt = _currentTime;
+    _responseMs = relayed
+        ? std::min<uint32_t>(2200u, 2u * mac->estimateFrameAirtimeMs(MAX_PACKET_SIZE) +
+                                    3u * link + 100u)
+        : std::min<uint32_t>(300u, 3u * link + 20u);
+}
+#endif
+
 void DTPK::receiveAck(uint16_t id, bool success)
 {
     DTPK *self = DTPK::getInstance();
@@ -409,6 +441,10 @@ void DTPK::receiveAck(uint16_t id, bool success)
         return;
 
     self->_currentTime = millis();
+#ifdef HOST_SIM
+    if (id && self->_responseId == id)
+        self->finishResponseWindow(success);
+#endif
     if (self->_relayTurnId != 0 && self->_relayTurnId == id)
     {
         self->_relayTurnId = 0;

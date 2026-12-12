@@ -252,10 +252,22 @@ bool CrystDatabase::rebuildCache()
                 candidate.sequence};
 
             auto existing = nextCache.find(candidate.destination);
+            bool betterTie = false;
+            if (existing != nextCache.end() && candidateRoute.distance == existing->second.distance)
+            {
+                const auto &old = existing->second;
+                betterTie = candidateRoute.router < old.router;
+#ifdef HOST_SIM
+                // Experiment only. Preserve strict feasibility and shortest distance.
+                if (preferFresh)
+                {
+                    if (sequenceNewer(candidateRoute.sequence, old.sequence)) betterTie = true;
+                    if (sequenceNewer(old.sequence, candidateRoute.sequence)) betterTie = false;
+                }
+#endif
+            }
             if (existing == nextCache.end() ||
-                candidateRoute.distance < existing->second.distance ||
-                (candidateRoute.distance == existing->second.distance &&
-                 candidateRoute.router < existing->second.router))
+                candidateRoute.distance < existing->second.distance || betterTie)
             {
                 nextCache[candidate.destination] = candidateRoute;
             }

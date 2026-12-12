@@ -8,13 +8,16 @@ import random
 from timed_cpp_backend import TimedSharedCppNetwork
 
 
-def trial(args):
+def trial(args, beacon=None, *, window=None, repeated=False, payload_size=184, observer=None):
     binary, workload, duty, queue, hops, loss, seed, sf = args
     row = dict(sf=sf, workload=workload, duty=duty, queue=queue, hops=hops, loss=loss, seed=seed)
-    with TimedSharedCppNetwork(binary=binary, seed=seed, sf=sf, bandwidth_hz=125000,
-                               coding_rate_denominator=7, duty_cycle_percent=duty,
-                               tick_ms=10, carrier_sense=True, radio_contention=True) as net:
-        path = [4, 6] if hops == 1 else [4, 1, 6]
+    if window is not None:
+        row.update(window=window, repeated=repeated, payload_size=payload_size)
+    network = observer or TimedSharedCppNetwork
+    with network(binary=binary, seed=seed, sf=sf, bandwidth_hz=125000,
+                 coding_rate_denominator=7, duty_cycle_percent=duty,
+                 tick_ms=10, carrier_sense=True, radio_contention=True) as net:
+        path = {1: [4, 6], 2: [4, 1, 6], 3: [4, 1, 2, 6]}[hops]
         for node in path:
             net.add_node(node, mobile_hint=node == 6)
             net.nodes[node].command(f'DEFER_LINK_ACK {int(queue)}')
@@ -22,9 +25,22 @@ def trial(args):
         for src, dst in zip(path, path[1:]):
             net.add_link(src, dst, latency_ms=0, loss=loss, ack_loss=loss)
         start = (35000 if hops == 1 else 65000) + 10 * ((seed * 311) % 1500)
+        if hops == 3:
+            start += 30000
         net.run(start)
         if 4 not in net.routes(6) or 6 not in net.routes(4):
             return dict(row, status='no route')
+        if window is not None:
+            for node in net.nodes.values():
+                node.command(f'RESPONSE_WINDOW {window} {int(repeated)}')
+        if beacon is not None:
+            guard, cap, bursts = beacon
+            row.update(guard_ms=guard, cap_ms=cap, bursts=bursts)
+            for node in net.nodes.values():
+                node.command(f'BEACON_GUARD {guard} {cap} {int(bursts)}')
+        if beacon is not None or window is not None:
+            collisions = net.medium_metrics.collision_drops
+            deferrals = net.rf_metrics.regulatory_deferrals
         before = net.rf_metrics.regulatory_airtime_ms
         if workload == 'echo':
             # 5-byte tag + IPv4 + ICMP + 16 data bytes. The harness answers
@@ -45,20 +61,29 @@ def trial(args):
 
         rng = random.Random(seed)
         sizes = {}
-        # A single outstanding confirmed 184-byte application message.
+        if observer:
+            net.start_measurement(start)
+        # One outstanding confirmed application message, 184 bytes by default.
         # Count only bytes that actually reach the receiving application.
         acks = 0
         for dt in range(0, 120000, 50):
             net.run(start + dt)
+            if observer:
+                net.observe(dt)
             if len(net.app_acks(4)) != acks:
                 continue
-            data = rng.randbytes(184)
+            data = rng.randbytes(payload_size)
             if net.send(4, 6, data, 30000, True):
                 sizes[data.hex()] = len(data)
                 acks += 1
         net.run(start + 120000)
+        if observer:
+            row.update(net.results())
         arrivals = [fields[3] for event, fields in net.nodes[6].events if event == 'APP_RX']
         assert len(set(arrivals)) == len(arrivals)
+        if beacon is not None or window is not None:
+            row.update(collisions=net.medium_metrics.collision_drops - collisions,
+                       deferrals=net.rf_metrics.regulatory_deferrals - deferrals)
         return dict(row, status='ok', sent=acks, received=len(arrivals),
                     bytes=sum(sizes[key] for key in arrivals),
                     air_ms=net.rf_metrics.regulatory_airtime_ms - before)
