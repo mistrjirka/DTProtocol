@@ -208,23 +208,66 @@ void deliver(void *arg)
     pbuf_free(p);
 }
 
+// Allow a TCP data segment to carry the immediately preceding ACK.
+// Never change bytes or invent acknowledgments. Retries with the same
+// TCP header and payload may wait behind the original on this slow link.
+bool repeatTcp(const uint8_t *p,size_t n,bool remember)
+{
+    struct Recent { uint32_t when; uint16_t length; uint8_t bytes[212]; };
+    static Recent seen[6]{};
+    static unsigned cursor;
+    if (p[9]!=6 || n>212 || (!(p[33]&2) && n==20u+4u*(p[32]>>4))) return false;
+    const auto now=millis();
+    if (remember) {
+        auto &slot=seen[cursor++%6];
+        slot.when=now;
+        slot.length=n;
+        memcpy(slot.bytes,p+12,n-12);
+    } else {
+        for (const auto &slot:seen)
+            if (slot.length==n && now-slot.when<5500 && !memcmp(slot.bytes,p+12,n-12))
+                return true;
+    }
+    return false;
+}
+
 void pump()
 {
+    static Packet *pending;
+    static uint32_t since;
     if (uint32_t(millis()-lastSend)<140) return;
-    Packet *frame=nullptr;
-    if (xQueueReceive(outbox,&frame,0)!=pdTRUE) return;
+    if (!pending) {
+        if (xQueueReceive(outbox,&pending,0)!=pdTRUE) return;
+        since=millis();
+    }
+    auto *frame=pending;
     uint8_t *data=frame->bytes+head;
+    if (MeshIP::pureAck(data,frame->len)) {
+        Packet *next=nullptr;
+        if (xQueuePeek(outbox,&next,0)==pdTRUE) {
+            if (MeshIP::carriesAck(data,frame->len,next->bytes+head,next->len)) {
+                free(frame);
+                pending=nullptr;
+                return;
+            }
+        } else if (uint32_t(millis()-since)<230) return;
+    }
+    pending=nullptr;
     const unsigned dst=data[18];
     if (data[15]==usbHost ? !tethered() : (!enabled && data[15]!=1)) {
         free(frame);
         ++drops;
         return;
     }
+    if (repeatTcp(data,frame->len,false)) { free(frame); return; }
     logPacket("tx",data,frame->len);
     lastSend=millis();
-    auto id=DTPK::getInstance()->sendPacket(dst,frame->bytes,head+frame->len,30000,
-        false,[](uint8_t ok,uint16_t) { if (!ok) ++drops; });
-    if (id) ++sent;
+    auto id=DTPK::getInstance()->sendPacketWithFlags(dst,frame->bytes,head+frame->len,
+        30000,DTPK_FLAG_NONE,false,[](uint8_t ok,uint16_t) { if (!ok) ++drops; },data[9]==6);
+    if (id) {
+        repeatTcp(data,frame->len,true);
+        ++sent;
+    }
     free(frame);
 }
 
@@ -324,7 +367,7 @@ bool openServer()
     cfg.stack_size=5120;
     cfg.max_open_sockets=4;
     cfg.lru_purge_enable=true;
-    cfg.recv_wait_timeout=2;
+    cfg.recv_wait_timeout=12;
     cfg.send_wait_timeout=12;
     if (httpd_start(&http,&cfg)!=ESP_OK) return false;
     for (auto *path : {"/","/api/state","/api/send"}) {

@@ -169,7 +169,8 @@ uint16_t DTPK::sendPacketWithFlags(
     int32_t timeout,
     uint8_t applicationFlags,
     bool dtpkAck,
-    PacketAckCallback callback)
+    PacketAckCallback callback,
+    bool directBestEffort)
 {
     _currentTime = millis();
     RoutingRecord routing{};
@@ -249,7 +250,7 @@ uint16_t DTPK::sendPacketWithFlags(
             routed ? routing.router : target,
             timeout,
             0,
-            true,
+            !directBestEffort || dtpkAck || !routed || routing.router != target,
             dtpkAck,
             callback);
         if (!routed || ((_roaming & INCLUDE_QUEUE_TIME) && dtpkAck && timeout > 0))

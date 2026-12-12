@@ -108,11 +108,13 @@ public:
                         PacketAckCallback callback = nullptr);
     // Sends ordinary application data while attaching one or more bits from
     // DTPK_APPLICATION_FLAGS_MASK. Transport-owned flag bits are ignored.
+    // directBestEffort lets transports with their own retries skip link
+    // ACKs on one-hop singles only. Success then means local TX completion.
     uint16_t sendPacketWithFlags(
         uint16_t target, unsigned char *packet, size_t size,
         int32_t timeout, uint8_t applicationFlags,
         bool isAck = false,
-        PacketAckCallback callback = nullptr);
+        PacketAckCallback callback = nullptr, bool directBestEffort = false);
     void loop();
     std::vector<NeighborRecord> getNeighbours();
     bool getRouteDetails(uint16_t destination, RoutingRecord &result) const;

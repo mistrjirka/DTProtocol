@@ -891,6 +891,9 @@ void DTPK::sendingDeamon()
             // Re-routing changes only the next hop. hopLimit records hops
             // already travelled from the packet's original source.
         }
+        // A direct best-effort single may have gained a relay while queued.
+        if (request.packet->type == DATA_SINGLE && request.target != generic->finalTarget)
+            request.lcmmAck = true;
         // The retry scheduler can already have chosen a fallback before
         // advancing the retry timer. Check the actual submitted hop too.
         repeatingFailedHop = waiting && waiting->failedRouter == request.target;

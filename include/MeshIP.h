@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <string.h>
 #include <stddef.h>
 
 namespace MeshIP {
@@ -27,6 +28,16 @@ inline bool valid(const uint8_t *p, size_t n, unsigned from, unsigned to) {
     case 17: return n >= 28 && ((size_t(p[24]) << 8) | p[25]) == n-20;
     default: return false;
     }
+}
+// Only collapse plain ACKs without TCP options. The next valid packet
+// must carry the same endpoints, sequence, ACK and receive window.
+inline bool pureAck(const uint8_t *p, size_t n) {
+    return n == 40 && p[9] == 6 && p[32] == 0x50 && p[33] == 0x10;
+}
+inline bool carriesAck(const uint8_t *p, size_t n, const uint8_t *q, size_t m) {
+    return pureAck(p,n) && m >= 40 && q[9] == 6 && q[32] == 0x50 &&
+           (q[33] & 0xf6) == 0x10 && (m > 40 || (q[33] & 1)) &&
+           !memcmp(p+12,q+12,20) && !memcmp(p+34,q+34,2);
 }
 inline void forward(uint8_t *p) {
     --p[8];
