@@ -166,12 +166,18 @@ std::string quote(const uint8_t *data,size_t size)
 }
 bool localClient(httpd_req_t *r, char *peer)
 {
-    sockaddr_in a{};
-    socklen_t len=sizeof(a);
-    if (getpeername(httpd_req_to_sockfd(r),reinterpret_cast<sockaddr *>(&a),&len) ||
-        a.sin_family!=AF_INET) return false;
-    inet_ntop(AF_INET,&a.sin_addr,peer,16);
-    return enabled && ((ntohl(a.sin_addr.s_addr)>>8)==(0x0a4d00u+me));
+    sockaddr_storage storage{};
+    socklen_t len=sizeof(storage);
+    if (getpeername(httpd_req_to_sockfd(r),reinterpret_cast<sockaddr *>(&storage),&len)) return false;
+    in_addr addr{};
+    if (storage.ss_family == AF_INET) addr=reinterpret_cast<sockaddr_in *>(&storage)->sin_addr;
+    else if (storage.ss_family == AF_INET6) {
+        const auto &v6=reinterpret_cast<sockaddr_in6 *>(&storage)->sin6_addr;
+        if (!IN6_IS_ADDR_V4MAPPED(&v6)) return false;
+        memcpy(&addr,v6.s6_addr+12,4);
+    } else return false;
+    inet_ntop(AF_INET,&addr,peer,16);
+    return enabled && ((ntohl(addr.s_addr)>>8)==(0x0a4d00u+me));
 }
 esp_err_t respond(httpd_req_t *r,const char *type,const char *s,const char *status="200 OK")
 {
@@ -320,8 +326,7 @@ bool configureNetwork()
         if (!wifi) return false;
         lan=static_cast<netif *>(esp_netif_get_netif_impl(wifi));
         if (!lan) return false;
-        normalInput=lan->input;
-        lan->input=lanInput;
+
     }
     esp_netif_ip_info_t info{};
     IP4_ADDR(&info.ip,10,77,me,1);
@@ -343,7 +348,7 @@ bool loadKey()
 {
     Preferences prefs;
     if (!prefs.begin("mesh-ap",false)) return false;
-    bool ok=prefs.getString("key",key,sizeof(key))>0 && strlen(key)==16;
+    bool ok=prefs.isKey("key") && prefs.getString("key",key,sizeof(key))>0 && strlen(key)==16;
     if (!ok) {
         static const char digits[]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         for (size_t i=0;i<16;++i) key[i]=digits[esp_random() & 31];
@@ -450,9 +455,9 @@ void stop()
 
 void status()
 {
-    Serial.printf("AP active=%d ssid=%s ip=%s clients=%u tx=%u rx=%u drops=%u udp=%d heap=%u\n",
+    Serial.printf("AP active=%d ssid=%s ip=%s clients=%u tx=%u rx=%u drops=%u udp=%d link=%d heap=%u\n",
         active(),name(),address(),clients(),sent.load(),received.load(),drops.load(),
-        echoSocket>=0,ESP.getFreeHeap());
+        echoSocket>=0,lan && lan->input==lanInput,ESP.getFreeHeap());
 }
 
 bool command(const char *line)
@@ -472,6 +477,11 @@ void tick()
     if (!ready) return;
     pump();
     if (!active()) return;
+    // ESP-IDF installs the default input callback asynchronously on AP start.
+    if (netif_is_up(lan) && lan->input && lan->input!=lanInput) {
+        normalInput=lan->input;
+        lan->input=lanInput;
+    }
     sendText();
     udpService();
     uint32_t now=millis();
