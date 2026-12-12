@@ -12,6 +12,9 @@ static constexpr uint8_t BLE_MSG_TYPE_NEIGHBORS = 0x04;
 static constexpr uint8_t BLE_MSG_TYPE_INBOUND_FRAGMENT = 0x05;
 static constexpr uint8_t BLE_MSG_TYPE_ROLE = 0x06;
 static constexpr uint8_t BLE_MSG_TYPE_ROLE_STATUS = 0x07;
+static constexpr uint8_t BLE_MSG_TYPE_HOTSPOT = 0x08;
+static constexpr uint8_t BLE_MSG_TYPE_HOTSPOT_STATUS = 0x09;
+static constexpr uint8_t BLE_HOTSPOT_QUERY = 0xff;
 
 static constexpr char WATCH_SERVICE_UUID[] =
     "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
@@ -95,6 +98,18 @@ struct BLENeighborsMessage
     BLENeighborInfo neighbors[];
 };
 #pragma pack(pop)
+
+// Six-byte status query or a 20-byte authenticated, explicit on/off request.
+// Both the signed request and status fit an unnegotiated 23-byte ATT MTU.
+inline bool validHotspotRequest(const uint8_t *frame, size_t length)
+{
+    if (!frame || (length != 6 && length != 20)) return false;
+    BLEMessageHeader header{};
+    memcpy(&header, frame, sizeof(header));
+    return header.type == BLE_MSG_TYPE_HOTSPOT && header.messageId &&
+           header.length == length &&
+           (length == 6 ? frame[5] == BLE_HOTSPOT_QUERY : frame[5] <= 1);
+}
 
 struct BLEOutboundView
 {

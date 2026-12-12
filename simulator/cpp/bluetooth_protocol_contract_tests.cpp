@@ -7,6 +7,24 @@
 
 int main()
 {
+    uint8_t request[20] = {8,1,0,6,0,255};
+    assert(validHotspotRequest(request,6));
+    assert(!validHotspotRequest(nullptr,6));
+    assert(!validHotspotRequest(request,5));
+    request[5]=1;
+    assert(!validHotspotRequest(request,6));
+    request[3]=20;
+    assert(validHotspotRequest(request,20));
+    request[5]=0;
+    assert(validHotspotRequest(request,20));
+    request[5]=2;
+    assert(!validHotspotRequest(request,20));
+    request[5]=1;
+    request[1]=0;
+    assert(!validHotspotRequest(request,20));
+    request[1]=1;
+    request[0]=6;
+    assert(!validHotspotRequest(request,20));
     static_assert(static_cast<uint8_t>(CRYST) == 0x40u);
     static_assert(static_cast<uint8_t>(SEQ_REQ) == 0x46u);
     static_assert(bleNotificationBytesForMtu(23) == 20u);

@@ -2,6 +2,9 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <mbedtls/base64.h>
+#include <mbedtls/md.h>
+#include <mbedtls/platform_util.h>
+#include <BluetoothProtocol.h>
 #include <esp_wifi.h>
 #include <esp_wifi_default.h>
 #include <esp_http_server.h>
@@ -35,6 +38,9 @@ std::atomic<unsigned> drops{0}, sent{0}, received{0};
 unsigned associated;
 uint32_t lastStation, lastPoll, lastSnapshot;
 bool ready;
+uint8_t challenge[12];
+bool controlPending;
+uint32_t controlAt;
 QueueHandle_t outbox;
 uint32_t lastSend;
 struct Packet {
@@ -488,7 +494,55 @@ bool loadKey()
     prefs.end();
     return ok;
 }
+// Only a derived signing key is needed on the phone. The existing per-board
+// random Wi-Fi password is never included in a GATT value or notification.
+bool authorized(const uint8_t *frame)
+{
+    if (!controlPending || uint32_t(millis()-controlAt) >= 120000u) return false;
+    controlPending = false;
+    if (!active() && !loadKey()) return false;
+    const auto *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    static const uint8_t context[] = "Picopod hotspot control v1";
+    uint8_t input[19], secret[32], digest[32];
+    memcpy(input,frame,6);
+    input[6]=uint8_t(me);
+    memcpy(input+7,challenge,sizeof(challenge));
+    const bool ok = md && !mbedtls_md_hmac(md,reinterpret_cast<uint8_t *>(key),16,
+                                          context,sizeof(context)-1,secret) &&
+                    !mbedtls_md_hmac(md,secret,sizeof(secret),input,sizeof(input),digest);
+    if (!active()) mbedtls_platform_zeroize(key,sizeof(key));
+    volatile uint8_t mismatch=0;
+    if (ok) for (unsigned i=0;i<14;++i) mismatch |= digest[i]^frame[6+i];
+    mbedtls_platform_zeroize(secret,sizeof(secret));
+    mbedtls_platform_zeroize(digest,sizeof(digest));
+    return ok && mismatch==0;
+}
 } // namespace
+
+void resetControl() { controlPending=false; }
+
+void control(uint8_t *frame)
+{
+    // Called only by the loop owner, never from the GATT callback.
+    uint8_t result=0;
+    if (!ready) result=2;
+    else if (frame[5]!=BLE_HOTSPOT_QUERY) {
+        if (!authorized(frame)) result=1;
+        else if (frame[5]) { if (!start()) result=2; }
+        else if (busy()) result=3;
+        else stop();
+    }
+    frame[0]=BLE_MSG_TYPE_HOTSPOT_STATUS;
+    frame[3]=20;
+    frame[4]=0;
+    frame[5]=uint8_t(me);
+    frame[6]=(result<<1) | (active()?1:0);
+    frame[7]=active()?uint8_t(clients()):0;
+    esp_fill_random(challenge,sizeof(challenge));
+    memcpy(frame+8,challenge,sizeof(challenge));
+    controlAt=millis();
+    controlPending=ready;
+}
 
 bool begin(uint16_t node)
 {
@@ -563,6 +617,7 @@ bool start()
     }
     lastStation=millis();
     publish();
+    resetControl();
     enabled=true;
     return true;
 }
@@ -570,6 +625,7 @@ bool start()
 void stop()
 {
     if (!enabled.exchange(false)) return;
+    resetControl();
     ++session;
     if (http) { httpd_stop(http); http=nullptr; }
     if (echoSocket>=0) { close(echoSocket); echoSocket=-1; }

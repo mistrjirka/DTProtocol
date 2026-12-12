@@ -212,6 +212,9 @@ void Bluetooth::applyConnectionState()
     }
 
     appliedConnectionState = state;
+#if defined(DTP_WIFI_GATEWAY) && defined(ARDUINO_ARCH_ESP32)
+    DTPHotspot::resetControl();
+#endif
     deviceConnected = (state & 1u) != 0;
     // Discard loop-owned traffic on EVERY session transition, including when
     // both disconnect and reconnect arrived before this loop iteration.
@@ -390,6 +393,26 @@ void Bluetooth::processPendingWrite()
     if (bytes.empty())
         return;
 
+#if defined(DTP_WIFI_GATEWAY) && defined(ARDUINO_ARCH_ESP32)
+    if (bytes[0] == BLE_MSG_TYPE_HOTSPOT)
+    {
+        if (!validHotspotRequest(bytes.data(), bytes.size()))
+        {
+            if (bytes.size() >= sizeof(BLEMessageHeader))
+            {
+                BLEMessageHeader header{};
+                memcpy(&header, bytes.data(), sizeof(header));
+                sendAckMessage(header.messageId, false, 0);
+            }
+            return;
+        }
+        bytes.resize(20);
+        DTPHotspot::control(bytes.data());
+        if (isCurrentConnection(requestState))
+            queueControlNotification(std::move(bytes), true);
+        return;
+    }
+#endif
     if (bytes[0] == BLE_MSG_TYPE_ROLE && bytes.size() == sizeof(BLEMessageHeader) + 1)
     {
         BLEMessageHeader header{};
