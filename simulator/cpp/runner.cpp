@@ -358,6 +358,11 @@ int main() {
                 in >> mode;
                 DTPK::getInstance()->setRepairExperiment(static_cast<uint8_t>(mode));
                 done();
+            } else if (command == "ROAMING") {
+                int options = 0;
+                in >> options;
+                DTPK::getInstance()->setRoamingExperiment(static_cast<uint16_t>(options));
+                done();
             } else if (command == "MOBILE_ENDPOINT") {
                 int enabled = 0;
                 in >> enabled;

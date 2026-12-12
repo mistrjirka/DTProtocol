@@ -19,6 +19,7 @@ class DTPK
 {
 public:
 #ifdef HOST_SIM
+    void setRoamingExperiment(uint16_t options) { _roaming = options; }
     void enableRouteDeltas(bool batch = false, uint8_t maintenance = 0);
     void setRepairExperiment(uint8_t mode) { _repairMode = mode; }
 #endif
@@ -64,6 +65,8 @@ public:
         // For relayed application DATA, a failed next-hop LCMM transaction must
         // report a transient NACK to the immediately previous hop.
         uint16_t failurePreviousHop;
+        // Local confirmed singles can include queue time in their budget.
+        uint32_t admittedAt;
     };
 
     struct DTPKPacketWaiting
@@ -198,6 +201,35 @@ private:
     static constexpr uint8_t TX_NORMAL = 0;
     static constexpr uint8_t TX_REPAIR = 1;
     static constexpr uint8_t TX_RESPONSE = 2;
+    static constexpr uint8_t TX_WAIT_ROUTE = 3;
+    static constexpr uint8_t TX_DEADLINE = 4;
+    static constexpr uint8_t HOLD_UNROUTED = 1;
+    static constexpr uint8_t RETIRE_CONFIRMED = 2;
+    static constexpr uint8_t SHORT_MOBILE_RETRY = 4;
+    static constexpr uint8_t LEARN_ON_CONTACT = 8;
+    static constexpr uint8_t SHORT_MOBILE_REPAIR = 16;
+    static constexpr uint8_t INCLUDE_QUEUE_TIME = 32;
+    static constexpr uint8_t SKIP_LEAF_ECHO = 64;
+    static constexpr uint8_t LIMIT_LOCAL_SEARCH = 128;
+    static constexpr uint16_t PACE_REPAIRS = 256;
+    static constexpr uint16_t SLOW_REPAIRS = 512;
+    static constexpr uint16_t DEMAND_REPAIR = 1024;
+    uint16_t _repairCursor = 0;
+    uint32_t _repairSentAt = 0;
+    static bool awaitsRoute(uint8_t kind)
+    {
+        return kind == TX_WAIT_ROUTE || kind == TX_DEADLINE;
+    }
+    static constexpr size_t MAX_HELD = 2;
+#ifdef HOST_SIM
+    uint16_t _roaming = 0;
+#elif defined(DTP_ROAMING)
+    static constexpr uint16_t _roaming = DTP_ROAMING;
+#else
+    static constexpr uint16_t _roaming = 0;
+#endif
+    bool canHold(uint16_t target, size_t size, int32_t timeout, bool confirmed) const;
+    void expireHeld();
 
     // Strict duty limiting is optional, but when enabled its legal off-time may
     // exceed the normal hard timeout. It may only lengthen hard expiry.

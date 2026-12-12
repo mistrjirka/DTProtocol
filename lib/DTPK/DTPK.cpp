@@ -601,6 +601,36 @@ void DTPK::processSequenceRequests()
 
 void DTPK::retrySequenceRequests()
 {
+    const bool paced = (_roaming & PACE_REPAIRS) && _pendingSeqRequests.size() > 1;
+    const uint32_t interval = (_roaming & SLOW_REPAIRS) ? 5000u : 2000u;
+    const bool available = !_repairCursor || uint32_t(_currentTime - _repairSentAt) >= interval;
+    // Exempt at most one application destination from the extra delay.
+    // Preserve normal backoff for that destination and a separate fair
+    // turn for the background queue, even with continuous user traffic.
+    uint16_t demand = 0;
+    if (paced && (_roaming & DEMAND_REPAIR))
+    {
+        if (!_packetWaiting.empty())
+            demand = _packetWaiting.front().target;
+        else
+            for (const auto &queued : _packetRequests)
+                if (awaitsRoute(queued.queueClass))
+                {
+                    demand = reinterpret_cast<const DTPKPacketGeneric *>(queued.packet)->finalTarget;
+                    break;
+                }
+    }
+    uint16_t next = 0;
+    auto transmit = [this](uint16_t destination, PendingSeqRequest &pending) {
+        const bool flood =
+            ((static_cast<uint32_t>(pending.attempts) + 1u) % SEQ_REQ_FLOOD_INTERVAL) == 0u;
+        sendSeqRequest(destination, pending.requestedSequence, flood);
+        pending.lastSent = _currentTime;
+        if (pending.attempts < 0xffffu)
+            ++pending.attempts;
+        else
+            pending.attempts = 0;
+    };
     for (auto it = _pendingSeqRequests.begin(); it != _pendingSeqRequests.end();)
     {
         const uint16_t destination = it->first;
@@ -663,23 +693,24 @@ void DTPK::retrySequenceRequests()
                 retryDelay;
         if (due)
         {
-            // Candidate-guided one-shot unicast is the normal repair path.
-            // Logical retries persist here with backoff; a periodic flood is an
-            // explicit escape from stale candidates or missing contributions.
-            const bool flood =
-                ((static_cast<uint32_t>(pending.attempts) + 1u) %
-                 SEQ_REQ_FLOOD_INTERVAL) == 0u;
-            sendSeqRequest(
-                destination,
-                pending.requestedSequence,
-                flood);
-            pending.lastSent = _currentTime;
-            if (pending.attempts < 0xffffu)
-                ++pending.attempts;
-            else
-                pending.attempts = 0;
+            // A single lost parent can block a whole subtree. Spread this
+            // node's background waves over time, retaining the usual full
+            // flood on every fourth attempt. The circular cursor prevents
+            // a permanently unreachable low ID from monopolizing retries.
+            if (!paced || destination == demand)
+                transmit(destination, pending);
+            else if (available && (!next ||
+                     uint16_t(destination - _repairCursor - 1u) <
+                     uint16_t(next - _repairCursor - 1u)))
+                next = destination;
         }
         ++it;
+    }
+    if (next)
+    {
+        transmit(next, _pendingSeqRequests.at(next));
+        _repairCursor = next;
+        _repairSentAt = _currentTime;
     }
 }
 
@@ -724,7 +755,8 @@ void DTPK::addPacketToSendingQueue(
         dtpkAck,
         callback,
         queueClass,
-        failurePreviousHop});
+        failurePreviousHop,
+        0});
 }
 
 void DTPK::sendingDeamon()
@@ -782,6 +814,19 @@ void DTPK::sendingDeamon()
             !relayedApplication &&
             !immediateApplicationResponse)
             continue;
+        if (awaitsRoute(request.queueClass))
+        {
+            // Held packets do not block healthy destinations or control traffic.
+            if (normal == none)
+            {
+                const auto *held = reinterpret_cast<const DTPKPacketGeneric *>(request.packet);
+                RoutingRecord route{};
+                bool reverse = false;
+                if (resolveRoute(held->finalTarget, 256u, route, reverse))
+                    normal = i;
+            }
+            continue;
+        }
         if (request.queueClass == TX_RESPONSE && response == none)
             response = i;
         else if (request.queueClass == TX_REPAIR && repair == none)
@@ -837,6 +882,8 @@ void DTPK::sendingDeamon()
                 fresh,
                 reversePath);
         }
+        if (!haveFresh && awaitsRoute(request.queueClass))
+            return;
         if (haveFresh)
         {
             request.target = fresh.router;
@@ -844,10 +891,23 @@ void DTPK::sendingDeamon()
             // already travelled from the packet's original source.
         }
     }
+    const uint32_t age = awaitsRoute(request.queueClass)
+        ? uint32_t(_currentTime - request.admittedAt) : 0;
+    if (age && age >= uint32_t(request.timeout))
+        return;
+    const int32_t remaining = request.timeout - static_cast<int32_t>(age);
+    const bool mobileSingle = (_roaming & SHORT_MOBILE_RETRY) &&
+        (_mobileEndpoint || _mobileHint) && request.packet->type == DATA_SINGLE &&
+        request.dtpkAck && !MAC::getInstance()->getFallbackDutyCyclePercent();
+    // A one-way link can keep requesting the same table indefinitely.
+    // Yield to queued user traffic between the periodic repair opportunities.
+    const bool mobileRepair = (_roaming & SHORT_MOBILE_REPAIR) &&
+        (_mobileEndpoint || _mobileHint) && request.packet->type == CRYST_REQ &&
+        !MAC::getInstance()->getFallbackDutyCyclePercent();
     const uint32_t lcmmTimeout = request.lcmmAck
         ? static_cast<uint32_t>(std::min<int32_t>(
-              LCMM_LINK_ACK_WAIT_MS,
-              std::max<int32_t>(1, request.timeout)))
+              (mobileSingle || mobileRepair) ? 1200u : LCMM_LINK_ACK_WAIT_MS,
+              std::max<int32_t>(1, remaining)))
         : static_cast<uint32_t>(std::max<int32_t>(1, request.timeout));
     // One stale probe can block the radio longer than its 10 s cooldown.
     // Yield to other peers between probes. Keep all retries on isolated links.
@@ -861,7 +921,7 @@ void DTPK::sendingDeamon()
         static_cast<uint8_t>(request.size),
         DTPK::receiveAck,
         lcmmTimeout,
-        backgroundProbe ? 1 : 5);
+        (backgroundProbe || mobileRepair) ? 1 : (mobileSingle ? 2 : 5));
 
     if (lcmmId == 0)
     {
@@ -944,7 +1004,7 @@ void DTPK::sendingDeamon()
         if (_repairBurst < 0xffu)
             ++_repairBurst;
     }
-    else if (request.queueClass == TX_NORMAL)
+    else if (request.queueClass == TX_NORMAL || awaitsRoute(request.queueClass))
     {
         _repairBurst = 0;
     }
@@ -1038,7 +1098,7 @@ void DTPK::sendingDeamon()
         waiting.target = generic->finalTarget;
         waiting.timeout =
             request.timeout > 0 ? static_cast<uint32_t>(request.timeout) : 1u;
-        waiting.timeLeft = request.timeout > 0 ? request.timeout : 1;
+        waiting.timeLeft = remaining > 0 ? remaining : 1;
         waiting.gotAck = false;
         waiting.success = false;
         waiting.callback = request.callback;

@@ -440,6 +440,11 @@ void DTPK::parseCrystRequestPacket(
     }
 #endif
     queueCrystSnapshot(sender, true, known);
+    // A new relay may ask for our table before its first periodic HELLO.
+    // Learn its routes now, at most once per newly observed incarnation.
+    if ((_roaming & LEARN_ON_CONTACT) && (_mobileEndpoint || _mobileHint) &&
+        provisionalState)
+        sendCrystRequest(sender);
 }
 
 #ifdef DTP_ROUTE_UPDATES
@@ -702,6 +707,12 @@ void DTPK::parseSeqRequestPacket(
     if (_mobileEndpoint || request->hopLimit <= 1)
         return;
 
+    // Echoing the request back to its only known sender cannot help that
+    // sender. A newly arrived neighbor is eligible after its first contact.
+    if ((_roaming & SKIP_LEAF_ECHO) && _lastHeard.size() == 1 &&
+        _lastHeard.count(sender))
+        return;
+
 #ifdef HOST_SIM
     const uint16_t repairDestination = request->destination;
     if (_repairMode & 1)
@@ -745,7 +756,14 @@ void DTPK::parseSeqRequestPacket(
         _forwardedRepairs[repairDestination] = {request->requestedSequence, _currentTime};
 #endif
     if (!directed)
+    {
+        // Only bound a directed request that just lost its next hop.
+        // The origin still schedules full, periodic escape floods.
+        if ((_roaming & LIMIT_LOCAL_SEARCH) && !(request->flags & DTPK_SEQ_REQ_FLOOD) &&
+            forwarded->hopLimit > 2)
+            forwarded->hopLimit = 2;
         forwarded->flags |= DTPK_SEQ_REQ_FLOOD;
+    }
 
     // Forward this logical repair wave once. The originating node persists
     // and retries the end-to-end request; adding five LCMM attempts at each hop

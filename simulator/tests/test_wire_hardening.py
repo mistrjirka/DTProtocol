@@ -764,3 +764,98 @@ def test_cold_batch_chain_learns_and_withdraws_even_with_legacy_receiver(legacy)
         assert net.send(1, 5, b"back", timeout_ms=60_000, e2e_ack=True)
         assert _run_until(net, lambda: _received_payloads(net, 5) == [b"back"]
                           and any(ok == 1 for ok, _ in net.app_acks(1)), net.now + 90_000)
+
+
+@pytest.mark.parametrize("options,expected", [(0, 0), (1, 2), (15, 2)])
+def test_short_messages_wait_for_route_in_two_slots(options, expected):
+    with CppNetwork(seed=712, tick_ms=10) as net:
+        net.add_node(1)
+        net.nodes[1].command(f"ROAMING {options}")
+        assert not net.send(1, 2, b"x" * 512, timeout_ms=60000, e2e_ack=True)
+        assert not net.send(1, 2, b"blind", timeout_ms=60000, e2e_ack=False)
+        messages = [b"a", b"b", b"c"]
+        ids = [net.send(1, 2, data, timeout_ms=60000, e2e_ack=True) for data in messages]
+        assert sum(bool(i) for i in ids) == expected
+        net.run(4000)
+        net.add_node(2)
+        net.add_link(1, 2, latency_ms=0, jitter_ms=0)
+        net.run(80000)
+        assert sorted(_received_payloads(net, 2)) == messages[:expected]
+        assert sum(ok for ok, _ in net.app_acks(1)) == expected
+        assert all(t >= 4000 for ok, t in net.app_acks(1) if ok)
+
+
+def test_missing_route_does_not_block_known_neighbor_or_replay_expired_packet():
+    with CppNetwork(seed=713, tick_ms=10) as net:
+        net.add_node(1)
+        net.add_node(3)
+        net.add_link(1, 3, latency_ms=0, jitter_ms=0)
+        net.run(50000)
+        net.nodes[1].command("ROAMING 15")
+        assert net.send(1, 2, b"late", timeout_ms=10000, e2e_ack=True)
+        assert net.send(1, 3, b"now", timeout_ms=30000, e2e_ack=True)
+        net.run(59000)
+        assert _received_payloads(net, 3) == [b"now"]
+        net.run(61000)
+        net.add_node(2)
+        net.add_link(1, 2, latency_ms=0, jitter_ms=0)
+        net.run(110000)
+        assert not _received_payloads(net, 2)
+        assert [ok for ok, _ in net.app_acks(1)] == [1, 0]
+
+
+@pytest.mark.parametrize("options", [0, 2, 15])
+def test_confirmation_retires_only_remaining_link_retries(options):
+    class MissingLinkAck(CppNetwork):
+        armed = False
+        count = 0
+
+        def _start_tx(self, sender, tx, at):
+            if self.armed and sender == 1 and tx.payload[3:4] == b"\x41":
+                self.count += 1
+            super()._start_tx(sender, tx, at)
+
+        def _firmware_deliver(self, sender, receiver, epoch, target, payload):
+            if self.armed and sender == 2 and payload[0] == 4:
+                return
+            super()._firmware_deliver(sender, receiver, epoch, target, payload)
+
+    with MissingLinkAck(seed=933, tick_ms=10) as net:
+        net.add_node(1)
+        net.add_node(2)
+        net.add_link(1, 2, latency_ms=0, jitter_ms=0)
+        net.run(60000)
+        net.nodes[1].command(f"ROAMING {options}")
+        net.armed = True
+        assert net.send(1, 2, b"confirmed", timeout_ms=60000, e2e_ack=True)
+        net.run(85000)
+        assert _received_payloads(net, 2) == [b"confirmed"]
+        assert [ok for ok, _ in net.app_acks(1)] == [1]
+        assert net.count == 1 if options else net.count > 1
+
+
+def test_expired_local_single_retires_link_retries_but_not_next_send():
+    class CountingSender(CppNetwork):
+        starts = []
+
+        def _start_tx(self, sender, tx, at):
+            if sender == 1 and tx.payload[3:4] == b"\x41":
+                self.starts.append(at)
+            super()._start_tx(sender, tx, at)
+
+    with CountingSender(seed=934, tick_ms=10) as net:
+        net.add_node(1)
+        net.add_node(2)
+        net.add_link(1, 2, latency_ms=0, jitter_ms=0)
+        net.run(60000)
+        net.nodes[1].command("ROAMING 383")
+        net.set_link(1, 2, False)
+        assert net.send(1, 2, b"expired", timeout_ms=1000, e2e_ack=True)
+        net.run(64000)
+        assert len(net.starts) == 1
+        assert net.app_acks(1) == [(0, 0)]
+        net.set_link(1, 2, True)
+        assert net.send(1, 2, b"next", timeout_ms=10000, e2e_ack=True)
+        net.run(81000)
+        assert _received_payloads(net, 2) == [b"next"]
+        assert [ok for ok, _ in net.app_acks(1)] == [0, 1]

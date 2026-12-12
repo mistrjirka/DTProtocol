@@ -192,6 +192,20 @@ void LCMM::handleACK(LCMMPacketResponseReceive *packet, uint16_t size)
   }
 }
 
+bool LCMM::retireRetry(uint16_t id)
+{
+  if (!id || !waitingForACKSingle || ackWaitingSingle.id != id)
+    return false;
+  if (MAC::getInstance()->getMode() == SENDING)
+  {
+    // Preserve the MAC callback of a frame that has already started.
+    ackWaitingSingle.attemptsLeft = 1;
+    return false;
+  }
+  clearSendingPacket();
+  return true;
+}
+
 bool LCMM::isSending()
 {
   return LCMM::sending || LCMM::waitingForACKSingle;

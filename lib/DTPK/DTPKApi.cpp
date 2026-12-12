@@ -99,6 +99,8 @@ void DTPK::loop()
     // before queued DATA is eligible for transmission. This also makes ACK
     // callbacks safely reentrant.
     timeoutDeamon();
+    if (_roaming & (HOLD_UNROUTED | INCLUDE_QUEUE_TIME))
+        expireHeld();
     applyPendingOriginSequence();
     scheduleSingleRetries();
     pumpMultipartSend();
@@ -106,6 +108,40 @@ void DTPK::loop()
     controlDeamon();
 
     _lastTick = _currentTime;
+}
+
+bool DTPK::canHold(uint16_t target, size_t size, int32_t timeout, bool confirmed) const
+{
+    if (!confirmed || target == BROADCAST || target == MAC::getInstance()->getId() ||
+        !size || size > maximumSinglePayloadSize() || timeout <= 0)
+        return false;
+    size_t held = 0;
+    for (const auto &request : _packetRequests)
+        if (request.queueClass == TX_WAIT_ROUTE && ++held >= MAX_HELD)
+            return false;
+    return true;
+}
+
+void DTPK::expireHeld()
+{
+    // Includes initially routed singles delayed behind other transactions.
+    // Finish erasing before application callbacks can re-enter sendPacket().
+    std::vector<PacketAckCallback> expired;
+    for (auto it = _packetRequests.begin(); it != _packetRequests.end();)
+    {
+        if (!awaitsRoute(it->queueClass) ||
+            uint32_t(_currentTime - it->admittedAt) < uint32_t(it->timeout))
+        {
+            ++it;
+            continue;
+        }
+        if (it->callback)
+            expired.push_back(std::move(it->callback));
+        free(it->packet);
+        it = _packetRequests.erase(it);
+    }
+    for (auto &callback : expired)
+        callback(0, 0);
 }
 
 uint16_t DTPK::sendPacket(
@@ -138,8 +174,9 @@ uint16_t DTPK::sendPacketWithFlags(
     _currentTime = millis();
     RoutingRecord routing{};
     bool reversePath = false;
+    const bool routed = resolveRoute(target, 256u, routing, reversePath);
     if ((size > 0 && !payload) || size > maximumMessageSize() ||
-        !resolveRoute(target, 256u, routing, reversePath))
+        (!routed && (!(_roaming & HOLD_UNROUTED) || !canHold(target, size, timeout, dtpkAck))))
     {
         if (callback)
             callback(0, 0);
@@ -209,12 +246,18 @@ uint16_t DTPK::sendPacketWithFlags(
         addPacketToSendingQueue(
             reinterpret_cast<DTPKPacketUnknown *>(packet),
             wireSize,
-            routing.router,
+            routed ? routing.router : target,
             timeout,
             0,
             true,
             dtpkAck,
             callback);
+        if (!routed || ((_roaming & INCLUDE_QUEUE_TIME) && dtpkAck && timeout > 0))
+        {
+            auto &held = _packetRequests.back();
+            held.queueClass = routed ? TX_DEADLINE : TX_WAIT_ROUTE;
+            held.admittedAt = _currentTime;
+        }
         return id;
     }
 

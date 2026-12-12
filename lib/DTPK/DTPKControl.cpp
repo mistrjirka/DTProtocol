@@ -233,7 +233,13 @@ void DTPK::timeoutDeamon()
             {
                 if (lcmm->second.id == waiting.id &&
                     lcmm->second.sourceSequence == waiting.sourceSequence)
+                {
+                    const bool retire = (success && (_roaming & RETIRE_CONFIRMED)) ||
+                        (expired && (_roaming & INCLUDE_QUEUE_TIME));
+                    if (retire && LCMM::getInstance()->retireRetry(lcmm->first))
+                        _directAckNeighborByLcmmId.erase(lcmm->first);
                     lcmm = _singleLcmmIds.erase(lcmm);
+                }
                 else
                     ++lcmm;
             }

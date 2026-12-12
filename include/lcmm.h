@@ -89,6 +89,9 @@ public:
                             uint32_t timeout = 3000, uint8_t attempts = 3);
   void loop();
   bool isSending();
+  // End-to-end confirmation can arrive before a missing first-hop ACK.
+  // Never synthesize link success or cancel a different transmission.
+  bool retireRetry(uint16_t id);
 
   // Why the latest sendPacketSingle() call returned 0. This lets the routing
   // layer distinguish a temporary carrier/duty backoff from a real radio or
