@@ -1,3 +1,6 @@
+#ifdef DTP_WIFI_GATEWAY
+#include <DTPHotspot.h>
+#endif
 #include <bluetooth.h>
 
 #if DTPK_BLE_AVAILABLE
@@ -449,6 +452,9 @@ void Bluetooth::handleDTPKPacket(DTPKPacketGeneric *packet, uint16_t size)
         return;
 
     const size_t payloadSize = size - sizeof(DTPKPacketGeneric);
+#ifdef DTP_WIFI_GATEWAY
+    if (DTPHotspot::consume(packet->originalSender, packet->data, payloadSize)) return;
+#endif
     sendInboundMessage(packet->originalSender, packet->data, payloadSize);
     if (dtpkCallback)
         dtpkCallback(packet, size);

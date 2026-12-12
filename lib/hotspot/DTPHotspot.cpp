@@ -1,0 +1,519 @@
+#if defined(DTP_WIFI_GATEWAY) && defined(ARDUINO_ARCH_ESP32)
+#include <Arduino.h>
+#include <Preferences.h>
+#include <esp_wifi.h>
+#include <esp_wifi_default.h>
+#include <esp_http_server.h>
+#include <esp_netif.h>
+#include <esp_netif_net_stack.h>
+#include <lwip/etharp.h>
+#include <lwip/tcpip.h>
+#include <lwip/ip4.h>
+#include <lwip/sockets.h>
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <DTPK.h>
+#include <DTPHotspot.h>
+#include <MeshIP.h>
+#include "portal.h"
+
+namespace DTPHotspot {
+namespace {
+using namespace MeshIP;
+uint16_t me;
+char ssid[28], ip[20], key[17];
+netif mesh;
+esp_netif_t *wifi;
+netif *lan;
+netif_input_fn normalInput;
+httpd_handle_t http;
+std::atomic<bool> enabled{false};
+std::atomic<unsigned> drops{0}, sent{0}, received{0};
+unsigned associated;
+uint32_t lastStation, lastPoll, lastSnapshot;
+bool ready;
+QueueHandle_t outbox;
+uint32_t lastSend;
+struct Packet {
+    uint16_t len;
+    uint8_t bytes[head + MTU];
+};
+struct Request {
+    uint16_t target = 0;
+    uint16_t length = 0;
+    char data[221]{};
+};
+std::mutex lock;
+using Guard = std::lock_guard<std::mutex>;
+Request request;
+std::string snapshot = "{}", result, inbox;
+bool occupied;
+uint32_t session;
+int echoSocket = -1;
+
+// The Wi-Fi and lwIP callbacks only copy to a bounded queue. DTP calls
+// stay on the main loop, including completion and BLE dispatch.
+err_t enqueue(pbuf *buf, unsigned skip, bool routed)
+{
+    if (!buf || buf->tot_len < skip+20 || buf->tot_len > skip+MTU) return ERR_VAL;
+    auto *frame = static_cast<Packet *>(malloc(sizeof(Packet)));
+    if (!frame) { ++drops; return ERR_MEM; }
+    frame->len = buf->tot_len - skip;
+    uint8_t *ip4 = frame->bytes + head;
+    memcpy(frame->bytes,tag,head);
+    if (pbuf_copy_partial(buf,ip4,frame->len,skip) != frame->len ||
+        !valid(ip4,frame->len,me,ip4[18]) || (routed ? ip4[15]==1 : ip4[15]!=1)) {
+        free(frame);
+        ++drops;
+        return ERR_RTE;
+    }
+    if (routed) forward(ip4);
+    if (xQueueSend(outbox,&frame,0) != pdTRUE) {
+        ++drops;
+        free(frame);
+        return ERR_MEM;
+    }
+    return ERR_OK;
+}
+
+err_t output(netif *, pbuf *p, const ip4_addr_t *) { return enqueue(p,0,false); }
+
+err_t meshInit(netif *n)
+{
+    n->name[0]='d'; n->name[1]='t';
+    n->mtu=212; // TCP advertises a small receive MSS. DTP can still carry 1500 bytes.
+    n->output=output;
+    return ERR_OK;
+}
+
+err_t lanInput(pbuf *p, netif *n)
+{
+    uint8_t h[34];
+    if (enabled && pbuf_copy_partial(p,h,sizeof(h),0)==sizeof(h) &&
+        h[12]==8 && h[13]==0 && h[30]==10 && h[31]==77 && h[32]!=me) {
+        enqueue(p,14,true);
+        pbuf_free(p);
+        return ERR_OK;
+    }
+    return normalInput(p,n);
+}
+
+struct Setup {
+    SemaphoreHandle_t done;
+    bool ok;
+};
+void initStack(void *arg)
+{
+    auto &s=*static_cast<Setup *>(arg);
+    ip4_addr_t addr, mask, gw;
+    IP4_ADDR(&addr,10,77,me,1);
+    IP4_ADDR(&mask,255,255,0,0);
+    ip4_addr_set_zero(&gw);
+    s.ok=netif_add(&mesh,&addr,&mask,&gw,nullptr,meshInit,tcpip_input)!=nullptr;
+    if (s.ok) {
+        netif_set_up(&mesh);
+        netif_set_link_up(&mesh);
+    }
+    xSemaphoreGive(s.done);
+}
+
+void deliver(void *arg)
+{
+    auto *p=static_cast<pbuf *>(arg);
+    auto *data=static_cast<uint8_t *>(p->payload);
+    if (data[19]==1) {
+        // ip4_input takes ownership. Services see the actual source address.
+        ip4_input(p,&mesh);
+        return;
+    }
+    if (enabled && lan && netif_is_up(lan)) {
+        ip4_addr_t dest;
+        IP4_ADDR(&dest,10,77,me,data[19]);
+        if (etharp_output(lan,p,&dest)!=ERR_OK) ++drops;
+    } else ++drops;
+    pbuf_free(p);
+}
+
+void pump()
+{
+    if (uint32_t(millis()-lastSend)<140) return;
+    Packet *frame=nullptr;
+    if (xQueueReceive(outbox,&frame,0)!=pdTRUE) return;
+    uint8_t *data=frame->bytes+head;
+    const unsigned dst=data[18];
+    if (!enabled && data[15]!=1) {
+        free(frame);
+        ++drops;
+        return;
+    }
+    lastSend=millis();
+    auto id=DTPK::getInstance()->sendPacket(dst,frame->bytes,head+frame->len,30000,
+        false,[](uint8_t ok,uint16_t) { if (!ok) ++drops; });
+    if (id) ++sent;
+    free(frame);
+}
+
+std::string quote(const uint8_t *data,size_t size)
+{
+    std::string s="\"";
+    for (size_t i=0;i<size;++i) {
+        unsigned char c=data[i];
+        if (c=='"' || c=='\\') s+='\\';
+        s+=c<32?' ':char(c);
+    }
+    return s+'"';
+}
+bool localClient(httpd_req_t *r, char *peer)
+{
+    sockaddr_in a{};
+    socklen_t len=sizeof(a);
+    if (getpeername(httpd_req_to_sockfd(r),reinterpret_cast<sockaddr *>(&a),&len) ||
+        a.sin_family!=AF_INET) return false;
+    inet_ntop(AF_INET,&a.sin_addr,peer,16);
+    return enabled && ((ntohl(a.sin_addr.s_addr)>>8)==(0x0a4d00u+me));
+}
+esp_err_t respond(httpd_req_t *r,const char *type,const char *s,const char *status="200 OK")
+{
+    httpd_resp_set_status(r,status);
+    httpd_resp_set_type(r,type);
+    httpd_resp_set_hdr(r,"Cache-Control","no-store");
+    httpd_resp_set_hdr(r,"Connection","close");
+    httpd_resp_sendstr(r,s);
+    return ESP_FAIL; // HTTPD closes the socket after serving the response.
+}
+esp_err_t handle(httpd_req_t *r)
+{
+    char peer[16]{},host[40]{};
+    bool local=localClient(r,peer);
+    if (!local) {
+        if (r->method!=HTTP_GET || strcmp(r->uri,"/")) return ESP_FAIL;
+        char line[180];
+        snprintf(line,sizeof(line),"<!doctype html><meta name=viewport content='width=device-width'><title>Picopod</title><h1>Node %u</h1><p>%s via LoRa</p>",me,ip);
+        return respond(r,"text/html",line);
+    }
+    if (httpd_req_get_hdr_value_str(r,"Host",host,sizeof(host))!=ESP_OK ||
+        (strcmp(host,ip) && std::string(host)!=std::string(ip)+":80")) return ESP_FAIL;
+    if (!strcmp(r->uri,"/")) return respond(r,"text/html; charset=utf-8",portal);
+    if (!strcmp(r->uri,"/api/state")) {
+        std::string s;
+        {
+            Guard guard(lock);
+            s=snapshot;
+            s.pop_back();
+            s+=",\"client\":\""+std::string(peer)+"\",\"delivery\":\""+result+
+               "\",\"busy\":"+(occupied?"true":"false")+",\"inbox\":"+
+               (inbox.empty()?"null":inbox)+"}";
+        }
+        return respond(r,"application/json",s.c_str());
+    }
+    char header[8]{},query[20]{},extra;
+    unsigned target;
+    if (r->method!=HTTP_POST ||
+        httpd_req_get_hdr_value_str(r,"X-Picopod",header,sizeof(header))!=ESP_OK ||
+        strcmp(header,"1") || httpd_req_get_url_query_str(r,query,sizeof(query))!=ESP_OK ||
+        sscanf(query,"to=%5u%c",&target,&extra)!=1 || !target || target==me || target>65535 ||
+        !r->content_len || r->content_len>220)
+        return respond(r,"text/plain","Invalid message","400 Bad Request");
+    Request msg;
+    msg.target=target;
+    while (msg.length<r->content_len) {
+        int count=httpd_req_recv(r,msg.data+msg.length,r->content_len-msg.length);
+        if (count<=0) return ESP_FAIL;
+        msg.length+=count;
+    }
+    if (memchr(msg.data,0,msg.length)) return respond(r,"text/plain","Text only","400 Bad Request");
+    bool accepted=false;
+    {
+        Guard guard(lock);
+        if (!occupied && enabled) {
+            occupied=true;
+            request=msg;
+            result="Queued";
+            accepted=true;
+        }
+    }
+    return accepted ? respond(r,"text/plain","Queued","202 Accepted") :
+                      respond(r,"text/plain","Busy","409 Conflict");
+}
+
+bool openServer()
+{
+    httpd_config_t cfg=HTTPD_DEFAULT_CONFIG();
+    cfg.stack_size=5120;
+    cfg.max_open_sockets=4;
+    cfg.lru_purge_enable=true;
+    cfg.recv_wait_timeout=2;
+    cfg.send_wait_timeout=12;
+    if (httpd_start(&http,&cfg)!=ESP_OK) return false;
+    for (auto *path : {"/","/api/state","/api/send"}) {
+        httpd_uri_t u{};
+        u.uri=path;
+        u.method=!strcmp(path,"/api/send")?HTTP_POST:HTTP_GET;
+        u.handler=handle;
+        if (httpd_register_uri_handler(http,&u)!=ESP_OK) return false;
+    }
+    return true;
+}
+void sendText()
+{
+    Request msg;
+    {
+        Guard guard(lock);
+        if (!request.target) return;
+        msg=request;
+        request=Request{};
+    }
+    const uint32_t sid=session;
+    const unsigned dst=msg.target;
+    auto id=DTPK::getInstance()->sendPacket(dst,reinterpret_cast<uint8_t *>(msg.data),msg.length,
+        60000,true,[sid,dst](uint8_t ok,uint16_t ms){
+            if (session!=sid) return;
+            char text[64];
+            if (ok) snprintf(text,sizeof(text),"Delivered to #%u in %u ms",dst,ms);
+            else snprintf(text,sizeof(text),"Delivery failed to #%u",dst);
+            Guard guard(lock);
+            occupied=false;
+            result=text;
+        });
+    if (id) {
+        Guard guard(lock);
+        if (occupied) result="Waiting for receipt";
+    }
+}
+void publish()
+{
+    char buf[150];
+    snprintf(buf,sizeof(buf),"{\"node\":%u,\"tx\":%u,\"rx\":%u,\"drops\":%u,\"routes\":[",
+             me,sent.load(),received.load(),drops.load());
+    std::string data=buf;
+    unsigned count=0;
+    for (const auto &r:DTPK::getInstance()->getNeighbours()) {
+        if (count>=255) break;
+        snprintf(buf,sizeof(buf),"%s[%u,%u,%u]",count?",":"",r.id,r.from,r.distance);
+        data+=buf;
+        ++count;
+    }
+    data+="]}";
+    Guard guard(lock);
+    snapshot.swap(data);
+}
+// An opt-in application-level echo service for verifying UDP across a link.
+// Restrict echo to small requests and avoid replying to another echo server.
+void udpService()
+{
+    if (echoSocket<0) return;
+    sockaddr_in peer{};
+    socklen_t len=sizeof(peer);
+    uint8_t bytes[129];
+    int n=recvfrom(echoSocket,bytes,sizeof(bytes),MSG_DONTWAIT,
+                   reinterpret_cast<sockaddr *>(&peer),&len);
+    if (n>0 && n<=128 && ntohs(peer.sin_port)!=7777 &&
+        (ntohl(peer.sin_addr.s_addr)>>16)==0x0a4d)
+        sendto(echoSocket,bytes,n,MSG_DONTWAIT,reinterpret_cast<sockaddr *>(&peer),len);
+}
+
+bool configureNetwork()
+{
+    if (!wifi) {
+        wifi=esp_netif_create_default_wifi_ap();
+        if (!wifi) return false;
+        lan=static_cast<netif *>(esp_netif_get_netif_impl(wifi));
+        if (!lan) return false;
+        normalInput=lan->input;
+        lan->input=lanInput;
+    }
+    esp_netif_ip_info_t info{};
+    IP4_ADDR(&info.ip,10,77,me,1);
+    info.gw=info.ip;
+    IP4_ADDR(&info.netmask,255,255,255,0);
+    esp_netif_dhcps_stop(wifi);
+    if (esp_netif_set_ip_info(wifi,&info)!=ESP_OK) return false;
+    dhcps_lease_t lease{};
+    lease.enable=true;
+    IP4_ADDR(&lease.start_ip,10,77,me,2);
+    IP4_ADDR(&lease.end_ip,10,77,me,11);
+    if (esp_netif_dhcps_option(wifi,ESP_NETIF_OP_SET,ESP_NETIF_REQUESTED_IP_ADDRESS,
+                               &lease,sizeof(lease))!=ESP_OK) return false;
+    auto err=esp_netif_dhcps_start(wifi);
+    return err==ESP_OK || err==ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED;
+}
+
+bool loadKey()
+{
+    Preferences prefs;
+    if (!prefs.begin("mesh-ap",false)) return false;
+    bool ok=prefs.getString("key",key,sizeof(key))>0 && strlen(key)==16;
+    if (!ok) {
+        static const char digits[]="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        for (size_t i=0;i<16;++i) key[i]=digits[esp_random() & 31];
+        key[16]=0;
+        ok=prefs.putString("key",key)==16;
+    }
+    prefs.end();
+    return ok;
+}
+} // namespace
+
+bool begin(uint16_t node)
+{
+    if (ready) return true;
+    if (!validNode(node)) return false;
+    me=node;
+    snprintf(ssid,sizeof(ssid),"Picopod-%u",me);
+    snprintf(ip,sizeof(ip),"10.77.%u.1",me);
+    if (esp_netif_init()!=ESP_OK) return false;
+    auto err=esp_event_loop_create_default();
+    if (err!=ESP_OK && err!=ESP_ERR_INVALID_STATE) return false;
+    outbox=xQueueCreate(8,sizeof(Packet *));
+    Setup s{xSemaphoreCreateBinary(),false};
+    if (!outbox || !s.done || tcpip_callback(initStack,&s)!=ERR_OK) return false;
+    xSemaphoreTake(s.done,portMAX_DELAY);
+    vSemaphoreDelete(s.done);
+    ready=s.ok;
+    return ready;
+}
+
+bool active() { return enabled.load(); }
+bool busy() { Guard guard(lock); return occupied; }
+const char *name() { return ssid; }
+const char *password() { return active()?key:""; }
+const char *address() { return ip; }
+unsigned clients() { return associated; }
+
+bool start()
+{
+    if (active()) return true;
+    if (!ready || !configureNetwork()) { Serial.println("AP network failed"); return false; }
+    wifi_init_config_t cfg=WIFI_INIT_CONFIG_DEFAULT();
+    cfg.static_rx_buf_num=4;
+    cfg.dynamic_rx_buf_num=12;
+    cfg.static_tx_buf_num=0;
+    cfg.dynamic_tx_buf_num=12;
+    cfg.tx_buf_type=1;
+    cfg.cache_tx_buf_num=4;
+    auto err=esp_wifi_init(&cfg);
+    if (err!=ESP_OK) {
+        Serial.printf("AP init: %s\n",esp_err_to_name(err));
+        return false;
+    }
+    if (!loadKey()) { esp_wifi_deinit(); return false; }
+    wifi_config_t conf{};
+    strcpy(reinterpret_cast<char *>(conf.ap.ssid),ssid);
+    strcpy(reinterpret_cast<char *>(conf.ap.password),key);
+    conf.ap.authmode=WIFI_AUTH_WPA2_PSK;
+    conf.ap.channel=1+(me%3)*5;
+    conf.ap.max_connection=4;
+    conf.ap.beacon_interval=100;
+    if ((err=esp_wifi_set_storage(WIFI_STORAGE_RAM))!=ESP_OK ||
+        (err=esp_wifi_set_mode(WIFI_MODE_AP))!=ESP_OK ||
+        (err=esp_wifi_set_config(WIFI_IF_AP,&conf))!=ESP_OK ||
+        (err=esp_wifi_start())!=ESP_OK || !openServer()) {
+        Serial.printf("AP start failed: %s\n",esp_err_to_name(err));
+        if (http) { httpd_stop(http); http=nullptr; }
+        esp_wifi_stop();
+        esp_wifi_deinit();
+        memset(key,0,sizeof(key));
+        return false;
+    }
+    echoSocket=socket(AF_INET,SOCK_DGRAM,0);
+    sockaddr_in dest{};
+    dest.sin_family=AF_INET;
+    dest.sin_port=htons(7777);
+    dest.sin_addr.s_addr=inet_addr(ip);
+    if (echoSocket>=0 && bind(echoSocket,reinterpret_cast<sockaddr *>(&dest),sizeof(dest))) {
+        close(echoSocket);
+        echoSocket=-1;
+    }
+    lastStation=millis();
+    publish();
+    enabled=true;
+    return true;
+}
+
+void stop()
+{
+    if (!enabled.exchange(false)) return;
+    ++session;
+    if (http) { httpd_stop(http); http=nullptr; }
+    if (echoSocket>=0) { close(echoSocket); echoSocket=-1; }
+    esp_wifi_stop();
+    esp_wifi_deinit();
+    memset(key,0,sizeof(key));
+    associated=0;
+    Guard guard(lock);
+    occupied=false;
+    request=Request{};
+    inbox.clear();
+    result.clear();
+}
+
+void status()
+{
+    Serial.printf("AP active=%d ssid=%s ip=%s clients=%u tx=%u rx=%u drops=%u udp=%d heap=%u\n",
+        active(),name(),address(),clients(),sent.load(),received.load(),drops.load(),
+        echoSocket>=0,ESP.getFreeHeap());
+}
+
+bool command(const char *line)
+{
+    if (!strcmp(line,"hotspot on")) start();
+    else if (!strcmp(line,"hotspot off")) stop();
+    else if (!strcmp(line,"hotspot key") && active()) {
+        Serial.printf("WiFi key %s\n",password());
+        return true;
+    } else if (strcmp(line,"hotspot status")) return false;
+    status();
+    return true;
+}
+
+void tick()
+{
+    if (!ready) return;
+    pump();
+    if (!active()) return;
+    sendText();
+    udpService();
+    uint32_t now=millis();
+    if (now-lastPoll>=1000) {
+        lastPoll=now;
+        wifi_sta_list_t list{};
+        if (esp_wifi_ap_get_sta_list(&list)==ESP_OK) associated=list.num;
+        if (associated) lastStation=now;
+        if (now-lastStation>=300000 && !busy()) { stop(); return; }
+    }
+    if (associated && now-lastSnapshot>=1500) {
+        lastSnapshot=now;
+        publish();
+    }
+}
+
+bool consume(uint16_t sender,const uint8_t *data,size_t size)
+{
+    if (size<head || memcmp(data,tag,head)) {
+        if (enabled && size>0) {
+            std::string message="{\"from\":"+std::to_string(sender)+",\"text\":"+
+                                quote(data,std::min<size_t>(size,220))+"}";
+            Guard guard(lock);
+            inbox.swap(message);
+        }
+        return false;
+    }
+    data+=head;
+    size-=head;
+    if (!ready || !valid(data,size,sender,me) || (data[19]!=1 && !enabled)) {
+        ++drops;
+        return true;
+    }
+    auto *p=pbuf_alloc(PBUF_LINK,size,PBUF_RAM);
+    if (!p) { ++drops; return true; }
+    auto *dst=static_cast<uint8_t *>(p->payload);
+    memcpy(dst,data,size);
+    if (dst[19]!=1) forward(dst);
+    if (tcpip_try_callback(deliver,p)!=ERR_OK) { pbuf_free(p); ++drops; }
+    else ++received;
+    return true;
+}
+}
+#endif
+
