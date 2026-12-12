@@ -160,3 +160,67 @@ def test_late_join_carrier_does_not_block_link_ack():
         assert [ok for ok, _ in net.app_acks(2)] == [1]
         assert net.frames_by_type["DATA_SINGLE"] == 1
         assert net.frames_by_type["E2E_ACK"] == 1
+
+
+@requires_cpp
+def test_inaudible_direction_does_not_interfere_but_a_software_mask_does():
+    with TimedSharedCppNetwork(seed=91, sf=8, radio_contention=True) as net:
+        for i in (1, 2, 3):
+            net.add_node(i)
+        net.add_link(1, 3)
+        net.add_link(2, 3)
+        net._record_medium_tx(2, 10, 200)
+        net.rx_blocked.add((2, 3))
+        assert net._medium_interference(1, 3, 10, 120) == "collision"
+        assert net._rssi_cca_busy(3, 20)
+        net.inaudible.add((2, 3))
+        assert net._medium_interference(1, 3, 10, 120) is None
+        assert not net._rssi_cca_busy(3, 20)
+        net._record_medium_tx(3, 220, 400)
+        assert net._rssi_cca_busy(2, 230)
+
+
+@requires_cpp
+def test_cpp_carrier_uses_receiver_floor_and_ignores_software_filters():
+    with TimedSharedCppNetwork(seed=12, sf=8, radio_contention=True, carrier_sense=True) as net:
+        for i in (1, 2, 3, 4):
+            net.add_node(i)
+        seen = []
+        for i in (2, 3, 4):
+            net.add_link(1, i)
+            node = net.nodes[i]
+            original = node.command
+
+            def logged(command, original=original, i=i):
+                if command.startswith("CARRIER_UNTIL"):
+                    seen.append(i)
+                return original(command)
+
+            node.command = logged
+        net.rx_blocked.add((1, 2))
+        net.inaudible.add((1, 3))
+        net.rx_dbm[1, 4] = -115
+        net.noise_dbm[4] = -120
+        net.run(12000)
+        assert set(seen) == {2}
+        assert 1 not in net.routes(2) and 1 not in net.routes(3)
+
+
+@requires_cpp
+def test_confirmed_message_can_expire_while_waiting_for_a_busy_radio():
+    with TimedSharedCppNetwork(seed=93, sf=8, tick_ms=10, radio_contention=True) as net:
+        net.add_node(1)
+        net.add_node(2)
+        net.add_link(1, 2, latency_ms=0, jitter_ms=0)
+        net.run(60000)
+        assert 2 in net.routes(1)
+        net.nodes[1].command("ROAMING 55")
+        net.nodes[1].command("CARRIER_UNTIL 71000")
+        assert net.send(1, 2, b"expired", timeout_ms=3000, e2e_ack=True)
+        net.run(63500)
+        assert net.app_acks(1) == [(0, 0)]
+        net.run(80000)
+        assert not any(k == "APP_RX" for k, _ in net.nodes[2].events)
+        assert net.send(1, 2, b"fresh", timeout_ms=10000, e2e_ack=True)
+        net.run(95000)
+        assert [ok for ok, _ in net.app_acks(1)] == [0, 1]

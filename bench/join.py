@@ -43,10 +43,12 @@ def attach(net, a, b):
         net.rx_dbm[i, j] = -55 - random.Random(net.seed * 100000 + i * 100 + j).randrange(14)
 
 
-def warm(net, n, kind, quiet, bootstrap, links=None, endpoints=()):
+def warm(net, n, kind, quiet, bootstrap, links=None, endpoints=(), roaming=0):
     links = edges(n, kind) if links is None else links
     for i in range(1, n + 1):
         net.add_node(i, k_limit=20)
+        if roaming:
+            net.nodes[i].command(f"ROAMING {roaming}")
     for i in endpoints:
         net.nodes[i].command("MOBILE_ENDPOINT 1")
     for a, b in links:
@@ -78,18 +80,23 @@ def warm(net, n, kind, quiet, bootstrap, links=None, endpoints=()):
 
 
 def measure(job):
-    n, kind, seed, scenario, tick, sense, binary, quiet, bootstrap, duration, delta = job
+    n, kind, seed, scenario, tick, sense, binary, quiet, bootstrap, duration, delta, *extra = job
+    batch = extra[0] if extra else False
+    roaming = extra[1] if len(extra) > 1 else 0
+    from_boot = extra[2] if len(extra) > 2 else False
     row = dict(n=n, kind=kind, seed=seed, scenario=scenario, tick=tick, sense=sense, quiet=quiet, bootstrap=bootstrap, duration=duration, delta=delta)
     with JoinNetwork(seed=seed, sf=8, binary=binary, tick_ms=tick,
                      radio_contention=True, sense=sense) as net:
-        ok, state = warm(net, n, kind, quiet, bootstrap)
+        if from_boot:
+            row.update(from_boot=True, roaming=roaming)
+        ok, state = warm(net, n, kind, quiet, bootstrap, roaming=roaming if from_boot else 0)
         row.update(warm=ok, audit=state, warm_s=net.now / 1000)
         if not ok or scenario == "warm":
             return row
         start = net.now
         new = n + 1
         joining = scenario not in ("control", "idle")
-        traffic = scenario in ("control", "active", "silent", "local", "delay")
+        traffic = scenario in ("control", "active", "early", "silent", "local", "delay")
         active = scenario in ("active", "edge", "alone", "local", "delay")
         dest = 1 if scenario in ("edge", "local") else 2
         earliest = 15000 if scenario == "delay" else 0
@@ -103,7 +110,11 @@ def measure(job):
                 for a, b, i in net.transmissions:
                     if b > start and i in peers:
                         net.nodes[new].command(f"CARRIER_UNTIL {int(b - start)}")
-        if delta:
+        if batch:
+            row["batch"] = True
+            for node in net.nodes.values():
+                node.command("ENABLE_ROUTE_DELTAS 1 3")
+        elif delta:
             # A node with only direct routes cannot save bytes on their
             # announcement. Keep its original 7-byte repair requests too.
             row["enabled"] = [
@@ -112,6 +123,10 @@ def measure(job):
             ]
             for i in row["enabled"]:
                 net.nodes[i].command("ENABLE_ROUTE_DELTAS")
+        if roaming:
+            row["roaming"] = roaming
+            for node in net.nodes.values():
+                node.command(f"ROAMING {roaming}")
         before_frames = net.frames_by_type.copy()
         before_air = net.airtime_by_type.copy()
         collisions = net.medium_metrics.collision_drops
@@ -124,6 +139,13 @@ def measure(job):
         background = []
         next_data = random.Random(seed).randrange(20) * 500
         sample = random.Random(seed).randbytes(48)
+        if scenario == "early":
+            # A single press at insertion, no polling or application retry.
+            pid = net.send(new, dest, sample, timeout_ms=90000, e2e_ack=True)
+            if pid:
+                first["sent"] = 0
+                pending[new] = (0, pid, sample)
+                issued_data[new, pid] = sample
         while net.now < start + duration * 1000:
             ms = int(net.now - start)
             if joining:
@@ -201,7 +223,7 @@ if __name__ == "__main__":
     p.add_argument("--kinds", nargs="+", choices=("tree", "dense"), default=["tree", "dense"])
     p.add_argument(
         "--scenarios", nargs="+",
-        choices=("warm", "idle", "passive", "control", "silent", "active",
+        choices=("warm", "idle", "early", "passive", "control", "silent", "active",
                  "local", "edge", "alone", "delay"),
         default=["control", "active", "idle", "passive"],
     )
@@ -210,15 +232,19 @@ if __name__ == "__main__":
     p.add_argument("--workers", type=int, default=12)
     p.add_argument("--no-sense", action="store_true")
     p.add_argument("--quiet", action="store_true")
-    p.add_argument("--delta", action="store_true", help="enable experimental updates after warm-up")
+    updates = p.add_mutually_exclusive_group()
+    updates.add_argument("--batch", action="store_true")
+    updates.add_argument("--delta", action="store_true", help="enable experimental updates after warm-up")
     p.add_argument("--bootstrap", action="store_true")
     p.add_argument("--duration", type=int, choices=(180, 600), default=180)
+    p.add_argument("--from-boot", action="store_true", help="enable roaming while the initial routes form")
+    p.add_argument("--roaming", type=int, default=0)
     args = p.parse_args()
     if min(args.sizes) < 3 or max(args.sizes) > 65534:
         p.error("Need 3 to 65534 existing nodes")
     if args.tick <= 0 or 500 % args.tick:
         p.error("Tick must divide the 500 ms polling interval")
-    jobs = [(n, k, seed, scenario, args.tick, not args.no_sense, args.binary, args.quiet, args.bootstrap, args.duration, args.delta)
+    jobs = [(n, k, seed, scenario, args.tick, not args.no_sense, args.binary, args.quiet, args.bootstrap, args.duration, args.delta, args.batch, args.roaming, args.from_boot)
             for n, k, seed, scenario in itertools.product(args.sizes, args.kinds, args.seeds, args.scenarios)]
     with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
         for future in concurrent.futures.as_completed([pool.submit(measure, job) for job in jobs]):

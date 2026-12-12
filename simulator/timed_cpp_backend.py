@@ -49,7 +49,10 @@ from shared_backends import SharedCppNetwork
 class TimedSharedCppNetwork(SharedCppNetwork):
     """Real C++ DTPK/LCMM with documented SX1262/RadioLib wall-clock timing."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, carrier_sense=False, **kwargs):
+        # Busy indications feed the C++ MAC backoff. Scans that have already
+        # started can still overlap. This does not resolve simultaneous CCA.
+        self.carrier_sense = carrier_sense
         super().__init__(*args, **kwargs)
         # This tracks intervals in which RF reception itself is unavailable
         # (TX/setup/re-arm), not host-side SPI reads while continuous RX remains
@@ -128,6 +131,20 @@ class TimedSharedCppNetwork(SharedCppNetwork):
                 or self.node_epoch.get(sender, 0) != sender_epoch):
             return
 
+        if self.carrier_sense and self.radio_contention:
+            for peer in self.neighbors(sender):
+                if not self.node_up.get(peer) or not self.in_cca_range_now(sender, peer, rf_start):
+                    continue
+                if (sender, peer) in self.inaudible:
+                    continue
+                power = self.rx_dbm.get((sender, peer))
+                floor = self.noise_dbm.get(peer)
+                if power is not None and floor is not None and power < floor + self.squelch_db:
+                    continue
+                # Match runner truncation so the arriving frame's link ACK
+                # is not delayed by the energy of the frame itself.
+                end = int(rf_end - self.boot_time_ms[peer])
+                self.nodes[peer].command(f"CARRIER_UNTIL {end}")
         self.rf_metrics.tx_frames += 1
         self.account_transmission(sender, rf_start, rf_end)
         self._record_medium_tx(sender, rf_start, rf_end)

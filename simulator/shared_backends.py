@@ -54,6 +54,9 @@ class KeyedEnvironmentMixin:
         self._medium_tx: List[dict] = []
         # Receiver filters affect decoded frames only. Blocked frames still
         # interfere, consume airtime and trigger carrier sense.
+        # Software filters still consume air time at the receiver. An
+        # inaudible direction contributes neither a decode nor interference.
+        self.inaudible: set[tuple[int, int]] = set()
         self.rx_blocked: set[tuple[int, int]] = set()
         self.rx_dbm: dict[tuple[int, int], float] = {}
         self.noise_dbm: dict[int, float] = {}
@@ -148,7 +151,7 @@ class KeyedEnvironmentMixin:
                 continue
             if not self.node_up.get(other, False):
                 continue
-            if self.in_cca_range_now(other, receiver, at):
+            if (other, receiver) not in self.inaudible and self.in_cca_range_now(other, receiver, at):
                 return True
         return False
 
@@ -170,6 +173,7 @@ class KeyedEnvironmentMixin:
             if (
                 self.node_up.get(other, False)
                 and self.node_up.get(receiver, False)
+                and (other, receiver) not in self.inaudible
                 and self.in_range_now(other, receiver, end)
             ):
                 # Production MAC checks the shared DIO1/RX_DONE wake flag
@@ -200,6 +204,8 @@ class KeyedEnvironmentMixin:
                     link = self.get_link(src, node_id)
                     if not (link and link.up and self.node_up.get(src)
                             and self.in_cca_range_now(src, node_id, at)):
+                        continue
+                    if (src, node_id) in self.inaudible:
                         continue
                     if (src, node_id) not in self.rx_dbm:
                         return True
@@ -267,6 +273,7 @@ class KeyedEnvironmentMixin:
             if (
                 link is not None
                 and link.up
+                and (other, receiver) not in self.inaudible
                 and self._ever_in_range(
                     other, receiver, left, right, "interference"
                 )
@@ -295,6 +302,8 @@ class KeyedEnvironmentMixin:
         )
         if not valid:
             return valid, reason
+        if (sender, receiver) in self.inaudible:
+            return False, "inaudible"
         if (sender, receiver) in self.rx_blocked:
             self.medium_metrics.filtered_frames += 1
             return False, "filtered"

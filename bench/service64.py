@@ -54,10 +54,10 @@ class Probes:
         self.issued = {}
         self.records = []
 
-    def send(self, src, dst, label, timeout=90000, sample=None):
+    def send(self, src, dst, label, timeout=90000, sample=None, size=48):
         assert src not in self.pending
         sample = len(self.records) if sample is None else sample
-        payload = random.Random(self.net.seed * 100000 + sample).randbytes(48)
+        payload = random.Random(self.net.seed * 100000 + sample).randbytes(size)
         entry = dict(src=src, dst=dst, label=label, at=round(self.net.now - self.start))
         self.records.append(entry)
         self.pending[src] = entry

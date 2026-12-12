@@ -38,6 +38,8 @@ def distance(net, src, dst):
 
 
 def enable_updates(node, row):
+    if row.get("roaming"):
+        node.command("ROAMING " + str(row["roaming"]))
     batch = int(row.get("batch", False))
     maintenance = row.get("maintenance", 0)
     node.command(f"ENABLE_ROUTE_DELTAS {batch} {maintenance}")
@@ -109,12 +111,16 @@ def schedule(net, row):
             assert src not in probes.pending and 1 not in net.routes(src)
             queued = src
             continue
-        hops = distance(net, src, 1)
+        dst = 1
+        if row.get("peer") and src != fixed:
+            ring = [ids.get(i, i) for i in (9, 10, 11, 12)]
+            dst = ring[(ring.index(src) + 1) % len(ring)]
+        hops = distance(net, src, dst)
         if src in probes.pending:
-            entry = dict(src=src, dst=1, at=t * 1000, label="busy", busy=True)
+            entry = dict(src=src, dst=dst, at=t * 1000, label="busy", busy=True)
             probes.records.append(entry)
         else:
-            entry = probes.send(src, 1, "fixed" if src == fixed else "mobile", timeout=60000)
+            entry = probes.send(src, dst, "fixed" if src == fixed else "mobile", timeout=60000)
         entry["physical"] = hops
     probes.advance(90000)
     row.update(airtime_ms={k: round(v, 2) for k, v in (net.airtime_by_type - before_air).items()},
@@ -125,7 +131,7 @@ def schedule(net, row):
 
 
 def trial(job):
-    binary, layout, seed, delta, hold, endpoint, repair, batch, maintenance = job
+    binary, layout, seed, delta, hold, endpoint, repair, batch, maintenance, roaming, peer = job
     parents = [5 + (i + seed - 91) % 4 for i in range(4)]
     n = 64 if layout in ("large", "static", "local") else 12
     if n == 64:
@@ -139,6 +145,10 @@ def trial(job):
 
         row = dict(seed=seed, delta=delta, layout=layout, parents=parents,
                    warm=ok, audit=audit, warm_s=net.now / 1000)
+        if peer:
+            row["peer"] = True
+        if roaming:
+            row["roaming"] = roaming
         if maintenance:
             row["maintenance"] = maintenance
         if batch:
@@ -169,12 +179,18 @@ if __name__ == "__main__":
     p.add_argument("--hold", action="store_true", help="defer return message up to 60 s for a route")
     p.add_argument("--endpoint", action="store_true", help="mobile stations advertise only themselves")
     p.add_argument("--repair", nargs="+", type=int, choices=range(4), default=[0])
+    p.add_argument("--peer", action="store_true", help="send between the four moving stations in a ring")
+    p.add_argument("--roaming", nargs="+", type=int, default=[0])
     p.add_argument("--maintenance", nargs="+", type=int, choices=range(4), default=[0])
     versions = p.add_mutually_exclusive_group()
     versions.add_argument("--delta-only", action="store_true")
     versions.add_argument("--batch", action="store_true")
     versions.add_argument("--full-only", action="store_true")
     args = p.parse_args()
+    if args.peer and args.hold:
+        p.error("--hold assumes a fixed target")
+    if any(args.roaming) and not args.batch:
+        p.error("--roaming requires --batch")
     if any(args.maintenance) and not args.batch:
         p.error("--maintenance requires --batch")
     modes = (True, False)
@@ -182,9 +198,9 @@ if __name__ == "__main__":
         modes = (False,)
     elif args.hold or args.delta_only or args.batch:
         modes = (True,)
-    jobs = [(args.binary, layout, seed, delta, args.hold, args.endpoint, repair, args.batch, maintenance)
+    jobs = [(args.binary, layout, seed, delta, args.hold, args.endpoint, repair, args.batch, maintenance, roaming, args.peer)
             for seed in args.seeds for layout in args.layouts for repair in args.repair
-            for delta in modes for maintenance in args.maintenance]
+            for delta in modes for maintenance in args.maintenance for roaming in args.roaming]
     with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
         for fut in concurrent.futures.as_completed([pool.submit(trial, j) for j in jobs]):
             print(json.dumps(fut.result()), flush=True)

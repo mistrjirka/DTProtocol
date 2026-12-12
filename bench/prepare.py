@@ -55,7 +55,7 @@ for typ in sys.argv[1:] or ["heltec", "watch", "rp2040"]:
     patch(
         f,
         "State MAC::state",
-        "extern bool acceptBench(uint16_t, uint16_t, int, float);\nextern bool chargeBench(uint16_t,uint16_t);\nState MAC::state",
+        "extern bool acceptBench(uint16_t, uint16_t, int, float);\nextern bool chargeBench(uint16_t,uint16_t,uint8_t);\nState MAC::state",
     )
     patch(
         f,
@@ -66,7 +66,7 @@ for typ in sys.argv[1:] or ["heltec", "watch", "rp2040"]:
     patch(
         f,
         "  if (!setMode(SENDING, true))",
-        "  if (!chargeBench(target,finalPacketLength)) {free(packet);return MAC_SEND_DUTY_CYCLE;}\n  if (!setMode(SENDING, true))",
+        "  if (!chargeBench(target,finalPacketLength,(size >= 4 && packet->data[0] <= 1) ? packet->data[3] : 0)) {free(packet);return MAC_SEND_DUTY_CYCLE;}\n  if (!setMode(SENDING, true))",
     )
     patch(
         f,
