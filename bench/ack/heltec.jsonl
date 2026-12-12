@@ -1,0 +1,4 @@
+{"profile":"control","rtt":[28.858,55.037,97.328,83.803,null,82.362,null,null,null,null,null,null,null,null,null,null],"finished":true}
+{"profile":"queued","rtt":[6.103,4.628,3.949,4.069,2.251,1.949,1.721,1.721,1.72,1.722,1.828,1.721,1.72,1.75,1.723,1.722],"finished":true}
+{"profile":"queued2","rtt":[13.891,5.086,6.411,5.41,3.579,3.272,2.925,1.721,1.721,1.722,1.725,1.721,1.721,1.816,1.724,1.866],"finished":true}
+{"profile":"control2","rtt":[19.439,19.52,33.359,44.14,null,56.259,74.976,null,null,null,null,null,null,null,null,null],"finished":true}

@@ -1,5 +1,6 @@
 #include "host/host_runtime.h"
 #include <DTPK.h>
+#include <lcmm.h>
 #include <mac.h>
 
 #include <algorithm>
@@ -362,6 +363,16 @@ int main() {
                 int options = 0;
                 in >> options;
                 DTPK::getInstance()->setRoamingExperiment(static_cast<uint16_t>(options));
+                done();
+            } else if (command == "TABLE_REQUEST_INTERVAL") {
+                uint32_t interval = 0;
+                in >> interval;
+                DTPK::getInstance()->setTableRequestInterval(interval);
+                done();
+            } else if (command == "DEFER_LINK_ACK") {
+                int enabled = 0;
+                in >> enabled;
+                LCMM::getInstance()->setDeferredLinkAcks(enabled != 0);
                 done();
             } else if (command == "MOBILE_ENDPOINT") {
                 int enabled = 0;
