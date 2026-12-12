@@ -164,6 +164,12 @@ Run 16 confirmed all seven sends. Its switch took 29.28 s and the reverse messag
 
 The corrected fallback (7551) got 248/330 distant-move confirmations within 30 s versus 222 for the control. Total confirmations were 271 vs 273. Delivery was 297 vs 292 and mean TX seconds fell to 1,828 from 2,182. For local moves the corresponding figures were 242 vs 232 timely confirmations, 274 vs 260 total confirmations, 297 vs 287 deliveries and 1,658 vs 1,996 TX seconds. These are follow-up results on the same six seeds used to diagnose the issue. The peer-to-peer, hour-long and large insertion tests have not been repeated with 7551.
 
+## Startup noise observation
+
+The watch reported −101, −58, −101, −93, −101, −100 and −57 dBm in trials 11–17. A Heltec transmitted between the watch's start command and READY event in both trials with the highest readings. That timing is consistent with a contaminated calibration sample, but the console does not identify the exact per-channel sample times. The MAC compares measured signal power with the stored noise floor plus 15 dB. A value of −57 dBm therefore gives a −42 dBm threshold, above the typical −53 to −59 dBm received signals. The receive interrupt can still defer transmission. The optional replay input `--watch-floor` changes the energy threshold in the bench and USB variants. It does not recreate every interrupt or establish the cause.
+
+Use `--modes bench usb --watch-floor -58 --options 15` to compare `noise12` with `noise12-control`. For run 17, compare `noise17` to `short-157` with `--three --duration 157 --options 7551 --modes bench usb --watch-floor -57`. These checks used the logs after observing the high readings and are separate from the predictions. In run 12, inserting the higher reading increased mean absolute error from 0.91 to 2.23 s in the bench mode and from 1.35 to 2.27 s in the USB mode. Treat this as a sensitivity check. The reading alone did not explain the timing.
+
 ## Reproduction
 
 Run from the repository root with the simulator dependencies installed. Use two binaries because the service experiments enable route updates after warmup, while the failure and insertion experiments use batches from boot. The binary built for the physical radios also sets the roaming options at compile time. The simulator sends them to the same C++ logic through its host control command.

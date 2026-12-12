@@ -61,8 +61,9 @@ class BenchReplay(JoinNetwork):
 
 
 def trial(job):
-    binary, seed, mode, options, three, duration, bridge, move = job
+    binary, seed, mode, options, three, duration, bridge, move, watch_floor = job
     with BenchReplay(mode, seed, binary) as net:
+        net.noise_dbm[6] = watch_floor
         p = Probes(net)
 
         def at(t):
@@ -167,7 +168,7 @@ def trial(job):
                 for field in ("rx", "ack", "fail"):
                     if field in record:
                         record[field] += delay
-        return dict(mode=mode, bridge=bridge, move=move, seed=seed, options=options, three=three, duration=duration,
+        return dict(mode=mode, watch_floor=watch_floor, bridge=bridge, move=move, seed=seed, options=options, three=three, duration=duration,
                     watch_data=net.watch_data, samples=p.records, tx_s=round(sum(net.airtime_by_type.values())/1000, 3),
                     frames=dict(net.frames_by_type), suppressed=net.suppressed)
 
@@ -183,12 +184,16 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--bridge", action="store_true")
     parser.add_argument("--move", nargs="+", type=int, choices=range(80, 115), default=[95])
+    parser.add_argument("--watch-floor", type=int, default=-101,
+                        help="watch noise reading in dBm for bench or usb carrier sensing")
     args = parser.parse_args()
+    if args.watch_floor != -101 and not set(args.modes) <= {"bench", "usb"}:
+        parser.error("noise floor requires --modes bench and/or usb")
     if args.bridge and args.move != [95]:
         parser.error("--move applies to the original schedule")
     if args.bridge and (args.three or args.duration != 855):
         parser.error("--bridge requires a complete four-board run")
-    jobs = [(args.binary, seed, mode, opt, args.three, args.duration, args.bridge, move)
+    jobs = [(args.binary, seed, mode, opt, args.three, args.duration, args.bridge, move, args.watch_floor)
             for move in args.move for seed in args.seeds for opt in args.options for mode in args.modes]
     with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
         for row in pool.map(trial, jobs):
