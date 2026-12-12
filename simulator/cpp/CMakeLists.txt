@@ -241,8 +241,14 @@ target_compile_options(dtprotocol_persistent_state_contract PRIVATE
 add_test(NAME persistent_routing_state_contract
     COMMAND dtprotocol_persistent_state_contract)
 
+add_executable(dtprotocol_mesh_ip_contract mesh_ip_contract_tests.cpp)
+target_include_directories(dtprotocol_mesh_ip_contract PRIVATE ${REPO_ROOT}/include)
+target_compile_options(dtprotocol_mesh_ip_contract PRIVATE -UNDEBUG -Wall -Wextra -Wconversion)
+add_test(NAME mesh_ip_contract COMMAND dtprotocol_mesh_ip_contract)
+
 if(DTP_HOST_SANITIZERS)
     foreach(target
+            dtprotocol_mesh_ip_contract
             dtprotocol_host_node
             dtprotocol_lcmm_contract
             dtprotocol_mac_contract

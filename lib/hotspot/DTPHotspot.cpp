@@ -222,10 +222,10 @@ bool repeatTcp(const uint8_t *p,size_t n,bool remember)
         auto &slot=seen[cursor++%6];
         slot.when=now;
         slot.length=n;
-        memcpy(slot.bytes,p+12,n-12);
+        memcpy(slot.bytes,p,n);
     } else {
         for (const auto &slot:seen)
-            if (slot.length==n && now-slot.when<5500 && !memcmp(slot.bytes,p+12,n-12))
+            if (slot.length==n && now-slot.when<5500 && MeshIP::sameTcp(p,slot.bytes,n))
                 return true;
     }
     return false;
@@ -312,9 +312,21 @@ esp_err_t handle(httpd_req_t *r)
     bool local=localClient(r,peer);
     if (!local) {
         if (r->method!=HTTP_GET || strcmp(r->uri,"/")) return ESP_FAIL;
-        char line[180];
-        snprintf(line,sizeof(line),"<!doctype html><meta name=viewport content='width=device-width'><title>Picopod</title><h1>Node %u</h1><p>%s via LoRa</p>",me,ip);
-        return respond(r,"text/html",line);
+        // A single short write fits the mesh TCP MSS. Splitting headers
+        // and body here costs an extra radio turn on small receive windows.
+        char body[96],line[176];
+        int n=snprintf(body,sizeof(body),"<title>Picopod</title><h1>Node %u</h1><p>%s via LoRa</p>",me,ip);
+        if (n<0 || size_t(n)>=sizeof(body)) return ESP_FAIL;
+        int len=snprintf(line,sizeof(line),"HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\n\r\n%s",n,body);
+        if (len>0 && size_t(len)<sizeof(line)) {
+            int fd=httpd_req_to_sockfd(r);
+            for (int off=0;off<len;) {
+                int wrote=send(fd,line+off,len-off,0);
+                if (wrote<=0) break;
+                off+=wrote;
+            }
+        }
+        return ESP_FAIL;
     }
     if (httpd_req_get_hdr_value_str(r,"Host",host,sizeof(host))!=ESP_OK ||
         (strcmp(host,ip) && std::string(host)!=std::string(ip)+":80")) return ESP_FAIL;
@@ -574,9 +586,9 @@ void stop()
 
 void status()
 {
-    Serial.printf("AP active=%d ssid=%s ip=%s clients=%u tx=%u rx=%u drops=%u udp=%d link=%d heap=%u\n",
+    Serial.printf("AP active=%d ssid=%s ip=%s clients=%u tx=%u rx=%u drops=%u udp=%d link=%d usb=%d heap=%u\n",
         active(),name(),address(),clients(),sent.load(),received.load(),drops.load(),
-        echoSocket>=0,lan && lan->input==lanInput,ESP.getFreeHeap());
+        echoSocket>=0,lan && lan->input==lanInput,tethered(),ESP.getFreeHeap());
 }
 
 bool command(const char *line)
@@ -645,21 +657,23 @@ bool consume(uint16_t sender,const uint8_t *data,size_t size)
     }
     data+=head;
     size-=head;
-    if (!ready || !valid(data,size,sender,me) || (data[19]==usbHost ? !tethered() : (data[19]!=1 && !enabled))) {
+    if (!ready || !valid(data,size,sender,me) || !serviceAllowed(data,enabled) ||
+        (data[19]==usbHost ? !tethered() : (data[19]!=1 && !enabled))) {
         ++drops;
         return true;
     }
     logPacket("rx",data,size);
-    if (data[19]==usbHost) {
-        usbDeliver(data,size);
-        ++received;
-        return true;
-    }
     auto *p=pbuf_alloc(PBUF_LINK,size,PBUF_RAM);
     if (!p) { ++drops; return true; }
     auto *dst=static_cast<uint8_t *>(p->payload);
     memcpy(dst,data,size);
     if (dst[19]!=1) forward(dst);
+    if (dst[19]==usbHost) {
+        usbDeliver(dst,size);
+        pbuf_free(p);
+        ++received;
+        return true;
+    }
     if (tcpip_try_callback(deliver,p)!=ERR_OK) { pbuf_free(p); ++drops; }
     else ++received;
     return true;

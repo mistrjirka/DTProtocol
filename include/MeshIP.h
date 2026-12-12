@@ -29,6 +29,21 @@ inline bool valid(const uint8_t *p, size_t n, unsigned from, unsigned to) {
     default: return false;
     }
 }
+// Only expose intended node services on the mesh. Client addresses use
+// their own socket policy. ICMP echo on the node works even without Wi-Fi.
+inline bool serviceAllowed(const uint8_t *p, bool ap) {
+    if (p[19]!=1 || p[9]==1) return true;
+    unsigned port=(unsigned(p[22])<<8)|p[23];
+    return ap && ((p[9]==6 && port==80) || (p[9]==17 && port==7777));
+}
+// A Linux SYN may carry a new timestamp and checksum each second. Compare
+// endpoints, sequence, flags and window for a header-only SYN retry.
+inline bool sameTcp(const uint8_t *p,const uint8_t *q,size_t n) {
+    if (n<40 || p[9]!=6 || q[9]!=6) return false;
+    if ((p[33]&2) && n==20u+4u*(p[32]>>4))
+        return !memcmp(p+12,q+12,24);
+    return !memcmp(p+12,q+12,n-12);
+}
 // Only collapse plain ACKs without TCP options. The next valid packet
 // must carry the same endpoints, sequence, ACK and receive window.
 inline bool pureAck(const uint8_t *p, size_t n) {
@@ -43,7 +58,7 @@ inline void forward(uint8_t *p) {
     --p[8];
     p[10] = p[11] = 0;
     uint16_t c = checksum(p,20);
-    p[10] = c >> 8;
-    p[11] = c & 255;
+    p[10] = uint8_t(c >> 8);
+    p[11] = uint8_t(c);
 }
 }

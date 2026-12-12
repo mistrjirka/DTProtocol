@@ -1,4 +1,4 @@
-#ifdef DTP_WIFI_GATEWAY
+#if defined(DTP_WIFI_GATEWAY) && defined(ARDUINO_ARCH_ESP32)
 #include <DTPHotspot.h>
 #endif
 #include <bluetooth.h>
@@ -452,7 +452,7 @@ void Bluetooth::handleDTPKPacket(DTPKPacketGeneric *packet, uint16_t size)
         return;
 
     const size_t payloadSize = size - sizeof(DTPKPacketGeneric);
-#ifdef DTP_WIFI_GATEWAY
+#if defined(DTP_WIFI_GATEWAY) && defined(ARDUINO_ARCH_ESP32)
     if (DTPHotspot::consume(packet->originalSender, packet->data, payloadSize)) return;
 #endif
     sendInboundMessage(packet->originalSender, packet->data, payloadSize);
