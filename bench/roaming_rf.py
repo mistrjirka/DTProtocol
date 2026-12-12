@@ -130,6 +130,8 @@ def run():
     wait(95)
     mask(b)
     send(95, 6, 1, "instant")
+    if args.duration == 157:
+        return wait(157)
     send(175, 1, 6, "return-path")
     if args.duration == 235:
         return wait(235)
@@ -194,7 +196,7 @@ if __name__ == "__main__":
     parser.add_argument("--three", action="store_true")
     parser.add_argument("--bridge", action="store_true")
     parser.add_argument("--tcp", action="store_true", help="allow tcp.py to use the final two-hop line")
-    parser.add_argument("--duration", type=int, choices=[235, 394, 855], default=855)
+    parser.add_argument("--duration", type=int, choices=[157, 235, 394, 855], default=855)
     args = parser.parse_args()
     if args.duration != 855 and (args.tcp or args.bridge or not args.three):
         parser.error("short runs use --three without bridge or TCP")

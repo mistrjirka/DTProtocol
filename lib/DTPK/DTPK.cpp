@@ -888,10 +888,12 @@ void DTPK::sendingDeamon()
         if (haveFresh)
         {
             request.target = fresh.router;
-            repeatingFailedHop = waiting && waiting->failedRouter == request.target;
             // Re-routing changes only the next hop. hopLimit records hops
             // already travelled from the packet's original source.
         }
+        // The retry scheduler can already have chosen a fallback before
+        // advancing the retry timer. Check the actual submitted hop too.
+        repeatingFailedHop = waiting && waiting->failedRouter == request.target;
     }
     const uint32_t age = awaitsRoute(request.queueClass)
         ? uint32_t(_currentTime - request.admittedAt) : 0;

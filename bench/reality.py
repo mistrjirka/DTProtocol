@@ -33,12 +33,16 @@ class BenchReplay(JoinNetwork):
             self.rx_dbm.update({(1, 2): -97, (4, 2): -125})
             self.inaudible.update({(2, 1), (2, 4), (2, 6), (6, 2)})
         self.suppressed = 0
+        self.watch_data = []
 
     def _begin_rf_tx(self, sender, tx, start, end, ready, epoch):
         if self.mode in ("carrier", "measured") and sender != 2 and self.node_up.get(sender) and self.node_epoch[sender] == epoch:
             for peer in self.neighbors(sender):
                 if peer != 2:
                     self.nodes[peer].command(f"CARRIER_UNTIL {int(end - self.boot_time_ms[peer])}")
+        if (sender == 6 and tx.payload[3:4] == b"\x41" and not tx.is_link_ack
+                and self.node_up.get(sender) and self.node_epoch[sender] == epoch):
+            self.watch_data.append((round(start), tx.target))
         super()._begin_rf_tx(sender, tx, start, end, ready, epoch)
 
     def _firmware_deliver_after_read(self, sender, receiver, epoch, target, payload):
@@ -126,7 +130,8 @@ def trial(job):
             at(move)
             net.masks(b)
             sample(move, 6, 1, "instant")
-            sample(175, 1, 6, "return-path")
+            if duration >= 235:
+                sample(175, 1, 6, "return-path")
             if duration >= 394:
                 sample(245, 6, 1, "settled")
                 at(275)
@@ -163,7 +168,7 @@ def trial(job):
                     if field in record:
                         record[field] += delay
         return dict(mode=mode, bridge=bridge, move=move, seed=seed, options=options, three=three, duration=duration,
-                    samples=p.records, tx_s=round(sum(net.airtime_by_type.values())/1000, 3),
+                    watch_data=net.watch_data, samples=p.records, tx_s=round(sum(net.airtime_by_type.values())/1000, 3),
                     frames=dict(net.frames_by_type), suppressed=net.suppressed)
 
 
@@ -174,7 +179,7 @@ if __name__ == "__main__":
     parser.add_argument("--seeds", nargs="+", type=int, default=list(range(41, 49)))
     parser.add_argument("--options", type=int, nargs="+", default=[0])
     parser.add_argument("--three", action="store_true")
-    parser.add_argument("--duration", type=int, choices=[235, 394, 855], default=855)
+    parser.add_argument("--duration", type=int, choices=[157, 235, 394, 855], default=855)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--bridge", action="store_true")
     parser.add_argument("--move", nargs="+", type=int, choices=range(80, 115), default=[95])
