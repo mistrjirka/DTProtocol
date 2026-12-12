@@ -8,6 +8,7 @@ bool start();
 void stop();
 bool active();
 bool busy();
+bool tethered();
 const char *name();
 const char *password();
 const char *address();

@@ -1,6 +1,7 @@
 #if defined(DTP_WIFI_GATEWAY) && defined(ARDUINO_ARCH_ESP32)
 #include <Arduino.h>
 #include <Preferences.h>
+#include <mbedtls/base64.h>
 #include <esp_wifi.h>
 #include <esp_wifi_default.h>
 #include <esp_http_server.h>
@@ -53,6 +54,68 @@ bool occupied;
 uint32_t session;
 int echoSocket = -1;
 
+// USB uses the existing console on both native USB and CP2102 boards.
+// The Linux peer renews its lease every 5 s. A detached cable must not
+// leave an active forwarding path or prevent offline sleep indefinitely.
+bool usbEnabled, trace;
+uint32_t lastUsb;
+constexpr unsigned usbMtu=212;
+constexpr unsigned usbHost=254;
+
+uint32_t crc(const uint8_t *p,size_t n)
+{
+    uint32_t v=~0u;
+    while (n--) {
+        v^=*p++;
+        for (int i=0;i<8;i++) v=(v>>1)^((v&1)?0xedb88320u:0);
+    }
+    return ~v;
+}
+
+void usbReceive(const char *line)
+{
+    if (!tethered() || strlen(line)<10 || line[8]!=' ') return;
+    char *end=nullptr;
+    auto check=strtoul(line,&end,16);
+    if (end!=line+8) return;
+    auto *frame=static_cast<Packet *>(malloc(sizeof(Packet)));
+    if (!frame) { ++drops; return; }
+    size_t n=0;
+    uint8_t *p=frame->bytes+head;
+    const auto *str=reinterpret_cast<const unsigned char *>(line+9);
+    if (mbedtls_base64_decode(p,usbMtu,&n,str,strlen(line+9)) || n<20 ||
+        check!=crc(p,n) || p[15]!=usbHost || !valid(p,n,me,p[18])) {
+        free(frame);
+        ++drops;
+        return;
+    }
+    frame->len=n;
+    memcpy(frame->bytes,tag,head);
+    forward(p);
+    if (xQueueSend(outbox,&frame,0)!=pdTRUE) { free(frame); ++drops; }
+}
+
+void usbDeliver(const uint8_t *p,size_t n)
+{
+    // One write keeps radio diagnostics out of the encoded packet.
+    auto *line=static_cast<char *>(malloc(24+4*((n+2)/3)));
+    if (!line) { ++drops; return; }
+    size_t len=0;
+    int pos=sprintf(line,"@dtp %08lx ",static_cast<unsigned long>(crc(p,n)));
+    if (!mbedtls_base64_encode(reinterpret_cast<uint8_t *>(line+pos),
+                               4*((n+2)/3)+1,&len,p,n)) {
+        line[pos+len]='\n';
+        if (Serial.write(reinterpret_cast<uint8_t *>(line),pos+len+1)!=pos+len+1) ++drops;
+    } else ++drops;
+    free(line);
+}
+
+void logPacket(const char *dir,const uint8_t *p,size_t len)
+{
+    if (trace) Serial.printf("IP %s %u.%u -> %u.%u type=%u size=%u flags=%02x\n",
+        dir,p[14],p[15],p[18],p[19],p[9],unsigned(len),p[9]==6?p[33]:0);
+}
+
 // The Wi-Fi and lwIP callbacks only copy to a bounded queue. DTP calls
 // stay on the main loop, including completion and BLE dispatch.
 err_t enqueue(pbuf *buf, unsigned skip, bool routed)
@@ -64,7 +127,7 @@ err_t enqueue(pbuf *buf, unsigned skip, bool routed)
     uint8_t *ip4 = frame->bytes + head;
     memcpy(frame->bytes,tag,head);
     if (pbuf_copy_partial(buf,ip4,frame->len,skip) != frame->len ||
-        !valid(ip4,frame->len,me,ip4[18]) || (routed ? ip4[15]==1 : ip4[15]!=1)) {
+        !valid(ip4,frame->len,me,ip4[18]) || (routed ? (ip4[15]==1 || ip4[15]==usbHost) : ip4[15]!=1)) {
         free(frame);
         ++drops;
         return ERR_RTE;
@@ -152,11 +215,12 @@ void pump()
     if (xQueueReceive(outbox,&frame,0)!=pdTRUE) return;
     uint8_t *data=frame->bytes+head;
     const unsigned dst=data[18];
-    if (!enabled && data[15]!=1) {
+    if (data[15]==usbHost ? !tethered() : (!enabled && data[15]!=1)) {
         free(frame);
         ++drops;
         return;
     }
+    logPacket("tx",data,frame->len);
     lastSend=millis();
     auto id=DTPK::getInstance()->sendPacket(dst,frame->bytes,head+frame->len,30000,
         false,[](uint8_t ok,uint16_t) { if (!ok) ++drops; });
@@ -325,7 +389,6 @@ void udpService()
     uint8_t bytes[129];
     int n=recvfrom(echoSocket,bytes,sizeof(bytes),MSG_DONTWAIT,
                    reinterpret_cast<sockaddr *>(&peer),&len);
-    if (n>0) Serial.printf("UDP received %d bytes\\n",n);
     if (n>0 && n<=128 && ntohs(peer.sin_port)!=7777 &&
         (ntohl(peer.sin_addr.s_addr)>>16)==0x0a4d)
         sendto(echoSocket,bytes,n,MSG_DONTWAIT,reinterpret_cast<sockaddr *>(&peer),len);
@@ -391,6 +454,7 @@ bool begin(uint16_t node)
     return ready;
 }
 
+bool tethered() { return usbEnabled && uint32_t(millis()-lastUsb)<20000; }
 bool active() { return enabled.load(); }
 bool busy() { Guard guard(lock); return occupied; }
 const char *name() { return ssid; }
@@ -474,6 +538,16 @@ void status()
 
 bool command(const char *line)
 {
+    if (!strcmp(line,"usb on") && ready) {
+        lastUsb=millis();
+        usbEnabled=true;
+        Serial.printf("@ready 10.77.%u.254 %u\n",me,usbMtu);
+        return true;
+    }
+    if (!strcmp(line,"usb off")) { usbEnabled=false; return true; }
+    if (!strncmp(line,"@dtp ",5)) { usbReceive(line+5); return true; }
+    if (!strcmp(line,"ip trace on")) { trace=true; return true; }
+    if (!strcmp(line,"ip trace off")) { trace=false; return true; }
     if (!strcmp(line,"hotspot on")) start();
     else if (!strcmp(line,"hotspot off")) stop();
     else if (!strcmp(line,"hotspot key") && active()) {
@@ -487,6 +561,7 @@ bool command(const char *line)
 void tick()
 {
     if (!ready) return;
+    if (!tethered()) usbEnabled=false;
     pump();
     if (!active()) return;
     // ESP-IDF installs the default input callback asynchronously on AP start.
@@ -527,8 +602,14 @@ bool consume(uint16_t sender,const uint8_t *data,size_t size)
     }
     data+=head;
     size-=head;
-    if (!ready || !valid(data,size,sender,me) || (data[19]!=1 && !enabled)) {
+    if (!ready || !valid(data,size,sender,me) || (data[19]==usbHost ? !tethered() : (data[19]!=1 && !enabled))) {
         ++drops;
+        return true;
+    }
+    logPacket("rx",data,size);
+    if (data[19]==usbHost) {
+        usbDeliver(data,size);
+        ++received;
         return true;
     }
     auto *p=pbuf_alloc(PBUF_LINK,size,PBUF_RAM);
