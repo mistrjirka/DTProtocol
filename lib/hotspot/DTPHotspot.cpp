@@ -173,7 +173,8 @@ bool localClient(httpd_req_t *r, char *peer)
     if (storage.ss_family == AF_INET) addr=reinterpret_cast<sockaddr_in *>(&storage)->sin_addr;
     else if (storage.ss_family == AF_INET6) {
         const auto &v6=reinterpret_cast<sockaddr_in6 *>(&storage)->sin6_addr;
-        if (!IN6_IS_ADDR_V4MAPPED(&v6)) return false;
+        static const uint8_t mapped[12]={0,0,0,0,0,0,0,0,0,0,255,255};
+        if (memcmp(v6.s6_addr,mapped,12)) return false;
         memcpy(&addr,v6.s6_addr+12,4);
     } else return false;
     inet_ntop(AF_INET,&addr,peer,16);
