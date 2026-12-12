@@ -1,5 +1,7 @@
 # DTProtocol
 
+[ESP32 hotspots, Linux USB tethering and hosting a page](docs/MESH_IP.md)
+
 DTProtocol is a proactive multi-hop routing and message-transport library for
 SX126x LoRa radios. Nodes exchange route state; application messages then follow
 a selected next-hop path instead of being flooded through the network.
