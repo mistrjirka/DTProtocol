@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from itertools import combinations, product
 import json
 import random
@@ -43,9 +44,11 @@ def reachable(tables, links, src, dst):
     return True
 
 
-def trial(params):
+def trial(params, window=0, repeated=False):
     binary, sf, bridges, change, load, seed, batch, signal, fresh, layout, loss, beacon_cap, bursts = params
     row = dict(sf=sf, bridges=bridges, change=change, load=load, seed=seed, batch=batch, signal=signal, fresh=fresh, layout=layout, loss=loss, beacon_cap=beacon_cap, bursts=bursts)
+    if window:
+        row.update(window=window, repeated=repeated)
     links = set(combinations(range(1, 5), 2)) | set(combinations(range(6, 11), 2))
     old = 3 if change == 'reverse' else 2
     links.update([(1, 6), (old, 5)])
@@ -73,6 +76,8 @@ def trial(params):
         net.gateways = (1, 4) if layout == 'edges' else ((4, 7) if bridges == 2 else (4,))
         for i in range(1, 11):
             net.add_node(i, mobile_hint=i == 5)
+            if window:
+                net.nodes[i].command(f'RESPONSE_WINDOW {window} {int(repeated)}')
             if beacon_cap:
                 net.nodes[i].command(f'BEACON_GUARD 1700 {beacon_cap} {int(bursts)}')
             if fresh:
@@ -175,11 +180,18 @@ if __name__ == '__main__':
                    help='Known handoff time in seconds after the move, -1 to disable, -2 for automatic detection')
     p.add_argument('--fresh', action='store_true', help='Prefer the newer generation on equal-length routes')
     p.add_argument('--layout', choices=['edges', 'relay', 'series'], default='edges')
+    p.add_argument('--repeated', action='store_true', help='Require a second message for a response window')
+    p.add_argument('--window', type=int, default=0,
+                   help='Beacon age limit in ms for the response window experiment')
     p.add_argument('--bursts', action='store_true', help='Only guard repeated application traffic')
     p.add_argument('--beacon-cap', type=int, choices=[0, 6000, 16000], default=0,
                    help='Enable the experimental 1700 ms guard from boot, with this cap in ms')
     p.add_argument('--loss', nargs='+', type=float, default=[0.0], help='Primary bridge drop probability')
     args = p.parse_args()
+    if args.repeated and not args.window:
+        p.error('--repeated needs --window')
+    if not 0 <= args.window <= 15000 or (args.window and args.beacon_cap):
+        p.error('Choose a window age limit from 0 to 15000 and use only one experiment')
     if any(not 0 <= x <= 1 for x in args.loss):
         p.error('Loss must be a probability')
     if any(t not in (-1, -2) and t not in range(0, 181, 5) for t in args.signal):
@@ -188,5 +200,5 @@ if __name__ == '__main__':
                    [True] if args.traffic_only else [False, True],
                    range(501, 501 + args.seeds), [args.batch], args.signal, [args.fresh], [args.layout], args.loss, [args.beacon_cap], [args.bursts])
     with ProcessPoolExecutor(args.workers) as pool:
-        for result in pool.map(trial, jobs):
+        for result in pool.map(partial(trial, window=args.window, repeated=args.repeated), jobs):
             print(json.dumps(result), flush=True)

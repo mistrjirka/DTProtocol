@@ -370,6 +370,12 @@ int main() {
                 in >> interval;
                 DTPK::getInstance()->setTableRequestInterval(interval);
                 done();
+            } else if (command == "RESPONSE_WINDOW") {
+                uint32_t cap = 0;
+                bool repeated = false;
+                in >> cap >> repeated;
+                DTPK::getInstance()->setResponseWindow(cap, repeated);
+                done();
             } else if (command == "BEACON_GUARD") {
                 uint32_t guard = 0, cap = 0;
                 bool bursts = false;

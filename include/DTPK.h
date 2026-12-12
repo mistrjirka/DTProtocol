@@ -22,6 +22,13 @@ public:
     void preferFreshTies(bool enabled) { _crystDatabase.preferFreshTies(enabled); }
     // Both the detector and external signal are confined to the simulator.
     void checkAttachment();
+    void setResponseWindow(uint32_t cap, bool repeated) {
+        _responseCap = cap;
+        _repeatedResponses = repeated;
+        _responseId = 0;
+        _responseMs = 0;
+        _completed = {};
+    }
     void setBeaconGuard(uint32_t guard, uint32_t cap, bool bursts) {
         _burstOnly = bursts;
         _beaconGuard = guard;
@@ -242,6 +249,16 @@ private:
     unsigned switches = 0;
     uint32_t _beaconGuard = 0, _beaconCap = 0;
     uint32_t _lastActivity = 0, _lastBeacon = 0;
+    uint16_t _responseId = 0;
+    uint32_t _responseCap = 0, _responseAt = 0, _responseMs = 0;
+    struct ResponseFlow {
+        uint16_t source = 0, target = 0, nextHop = 0, message = 0, sequence = 0;
+        uint32_t at = 0;
+    };
+    ResponseFlow _pendingFlow;
+    std::array<ResponseFlow, 2> _completed{};
+    bool _repeatedResponses = false, _responseAck = false;
+    void finishResponseWindow(bool success);
     bool _burstOnly = false;
     uint32_t _dataAt = 0, _ackAt = 0, _burstAt = 0;
     static constexpr uint32_t BURST_MS = 6000;

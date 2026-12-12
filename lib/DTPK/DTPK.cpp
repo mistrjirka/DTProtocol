@@ -816,6 +816,10 @@ void DTPK::sendingDeamon()
 
     if (static_cast<uint32_t>(_currentTime - _relayTurnStart) >= _relayTurnMs)
         _relayTurnMs = 0;
+#ifdef HOST_SIM
+    if (uint32_t(_currentTime - _responseAt) >= _responseMs)
+        _responseMs = 0;
+#endif
     const size_t none = _packetRequests.size();
     size_t response = none;
     size_t repair = none;
@@ -841,6 +845,8 @@ void DTPK::sendingDeamon()
                 (generic->flags & DTPK_FLAG_DEBUG_ECHO) != 0;
         }
 #ifdef HOST_SIM
+        if (type == HELLO && _responseMs)
+            continue;
         // Leave the replaceable HELLO queued during a burst. Zero cap with
         // a nonzero guard mutes HELLOs for the diagnostic control only.
         if (type == HELLO && _beaconGuard &&
@@ -1055,6 +1061,19 @@ void DTPK::sendingDeamon()
     }
 
 #ifdef HOST_SIM
+    if (_responseCap && request.lcmmAck && request.size >= sizeof(DTPKPacketHeader) &&
+        (request.packet->type == ACK || request.packet->type == DATA_SINGLE))
+    {
+        DTPKPacketHeader header;
+        memcpy(&header, request.packet, sizeof(header));
+        if (header.type == ACK || (header.flags & DTPK_FLAG_E2E_ACK_REQUESTED))
+        {
+            _responseId = lcmmId;
+            _responseAck = header.type == ACK;
+            _pendingFlow = {header.originalSender, header.finalTarget, request.target,
+                            header.id, header.sourceSequence, 0};
+        }
+    }
     if (request.packet->type == HELLO)
         _lastBeacon = _currentTime;
     else if (request.packet->type == DATA_SINGLE || request.packet->type == ACK)

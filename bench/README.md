@@ -1,5 +1,7 @@
 # DTProtocol on four 433 MHz boards
 
+[Short response windows](RESPONSE_WINDOWS.md) compares throughput and discovery during active transfers.
+
 [Airtime, hidden terminals and moving nodes](ISLANDS.md) covers corrected simulator timing, beacon controls and spreading factors.
 
 [Deferred link ACKs and radio duty limits](ACK_DUTY.md) compares two Heltecs with simulated links, dense groups and 64-node trees.
