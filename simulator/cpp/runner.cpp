@@ -364,7 +364,9 @@ int main() {
                 DTPK::getInstance()->setMobileEndpoint(enabled != 0);
                 done();
             } else if (command == "ENABLE_ROUTE_DELTAS") {
-                DTPK::getInstance()->enableRouteDeltas();
+                int batch = 0, maintenance = 0;
+                in >> batch >> maintenance;
+                DTPK::getInstance()->enableRouteDeltas(batch != 0, static_cast<uint8_t>(maintenance));
                 done();
             } else if (command == "ROUTES_SEQ") {
                 uint64_t now = 0;

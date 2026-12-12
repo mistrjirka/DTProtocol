@@ -2,7 +2,7 @@
   "tool_version": "1.7.4",
   "tool_sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88",
   "model_sha256": "87d96dfb7b0afa505f0f8274f62037778090f3f8aa68abfca0d32fd6ce58cd7a",
-  "delta_model_sha256": "456d4041003c18645d9cdd46f3ce3e4d09c81df2fb5186b73f969cc9e9c9ec38",
+  "delta_model_sha256": "345c8931821afa002b957912ca97148d57638d9af73fbdf5fbb582a6103db4b9",
   "scope": "RouteFeasibility: 3 nodes, 1 destination, 2 generations, 2 messages, 1 restart. RouteDelta: 1 link, 2 records, 2 messages, 1 restart, 3 changes for safety or 2 for conditional recovery.",
   "results": [
     {
@@ -12,7 +12,7 @@
       "counterexample_found": false,
       "passed": true,
       "exit_code": 0,
-      "seconds": 2.806,
+      "seconds": 3.203,
       "generated_states": 310872,
       "distinct_states": 35877,
       "depth": 25
@@ -24,7 +24,7 @@
       "counterexample_found": true,
       "passed": true,
       "exit_code": 12,
-      "seconds": 1.378,
+      "seconds": 1.509,
       "generated_states": 19733,
       "distinct_states": 4145,
       "depth": 11
@@ -36,7 +36,7 @@
       "counterexample_found": true,
       "passed": true,
       "exit_code": 12,
-      "seconds": 1.184,
+      "seconds": 1.179,
       "generated_states": 7249,
       "distinct_states": 1795,
       "depth": 8
@@ -48,10 +48,46 @@
       "counterexample_found": false,
       "passed": true,
       "exit_code": 0,
-      "seconds": 6.288,
+      "seconds": 6.777,
       "generated_states": 1004368,
       "distinct_states": 107631,
       "depth": 25
+    },
+    {
+      "model": "RouteDelta",
+      "config": "batch-safety.cfg",
+      "expected_counterexample": false,
+      "counterexample_found": false,
+      "passed": true,
+      "exit_code": 0,
+      "seconds": 46.15,
+      "generated_states": 14912597,
+      "distinct_states": 2028764,
+      "depth": 10
+    },
+    {
+      "model": "RouteDelta",
+      "config": "batch-omitRemoval.cfg",
+      "expected_counterexample": true,
+      "counterexample_found": true,
+      "passed": true,
+      "exit_code": 12,
+      "seconds": 2.474,
+      "generated_states": 190191,
+      "distinct_states": 72272,
+      "depth": 5
+    },
+    {
+      "model": "RouteDelta",
+      "config": "batch-recovery.cfg",
+      "expected_counterexample": false,
+      "counterexample_found": false,
+      "passed": true,
+      "exit_code": 0,
+      "seconds": 15.133,
+      "generated_states": 756315,
+      "distinct_states": 110748,
+      "depth": 9
     },
     {
       "model": "RouteDelta",
@@ -60,7 +96,7 @@
       "counterexample_found": false,
       "passed": true,
       "exit_code": 0,
-      "seconds": 20.599,
+      "seconds": 28.417,
       "generated_states": 7458133,
       "distinct_states": 1010836,
       "depth": 10
@@ -72,7 +108,7 @@
       "counterexample_found": true,
       "passed": true,
       "exit_code": 12,
-      "seconds": 2.313,
+      "seconds": 7.236,
       "generated_states": 236852,
       "distinct_states": 93465,
       "depth": 6
@@ -84,7 +120,7 @@
       "counterexample_found": true,
       "passed": true,
       "exit_code": 12,
-      "seconds": 4.168,
+      "seconds": 6.529,
       "generated_states": 935918,
       "distinct_states": 290031,
       "depth": 6
@@ -96,7 +132,7 @@
       "counterexample_found": true,
       "passed": true,
       "exit_code": 12,
-      "seconds": 1.628,
+      "seconds": 1.893,
       "generated_states": 86716,
       "distinct_states": 36027,
       "depth": 5
@@ -108,7 +144,7 @@
       "counterexample_found": false,
       "passed": true,
       "exit_code": 0,
-      "seconds": 9.698,
+      "seconds": 9.626,
       "generated_states": 442885,
       "distinct_states": 65584,
       "depth": 9
@@ -120,9 +156,9 @@
       "counterexample_found": true,
       "passed": true,
       "exit_code": 13,
-      "seconds": 4.109,
-      "generated_states": 423013,
-      "distinct_states": 65188,
+      "seconds": 4.174,
+      "generated_states": 406453,
+      "distinct_states": 64844,
       "depth": null
     }
   ]

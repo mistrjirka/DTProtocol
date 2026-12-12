@@ -81,20 +81,23 @@ The old loop check never inspects versioned tables. It cannot catch a receiver t
 
 | Configuration | Distinct states | TLC result |
 |---|---:|---|
-| Table reconstruction | 1,010,836 | No violation |
+| Single-record reconstruction | 1,010,836 | No violation |
+| Batch reconstruction with removals | 2,028,764 | No violation |
+| Omit a removal from a batch | 72,272 before failure | Incorrect table |
+| Stable link with fair full-table repair after batches | 110,748 | Eventual synchronization |
 | Ignore the base version | 93,465 before failure | Incorrect table |
 | Ignore the sender generation | 290,031 before failure | Incorrect table |
 | Send a patch despite a simultaneous removal | 36,027 before failure | Incorrect table |
 | Stable link with fair full-table repair | 65,584 | Eventual synchronization |
 | Remove the fairness assumptions | Counterexample | Synchronization can stall forever |
 
-The model tracks two destinations. Each can be absent or have one of two distinct record values. The safety configuration permits three changes, version increments of one or two, one sender restart that reuses version numbers, repeated receiver cache loss and two distinct in-flight messages. Delivery can be delayed, duplicated, reordered or lost. A message carries the full expected answer as reference state for the checker. A delta only reads the one changed record when it updates the simulated receiver.
+The model tracks two destinations. Each can be absent or have one of two distinct record values. The safety configuration permits three changes, version increments of one or two, one sender restart that reuses version numbers, repeated receiver cache loss and two distinct in-flight messages. Delivery can be delayed, duplicated, reordered or lost. A message carries the full expected answer as reference state for the checker. The original delta reads one changed record. With `Batch = TRUE`, the receiver applies all changed keys together, including removals. The model accepts every non-empty diff, including those that the implementation would replace with a smaller full snapshot. It assumes complete validated frames. The model does not cover the beacon schedule or link acknowledgments.
 
 - **SnapshotEquivalent** requires the installed records to equal the sender's full snapshot at the accepted generation and version. The receiver may still be behind.
 - **CurrentConsistent** requires exact equality with the current sender table whenever both identities match.
 - **Converges** checks eventual synchronization with up to two changes. After the stable phase starts the sender stops changing and the receiver stops expiring. Fairness requires eventual space for a repair, an offer of the latest full table when needed, and eventual delivery when repeatedly enabled. This assumes a functioning repair path. It gives no time limit or guarantee that real queues, timers and radios provide those conditions.
 
-A full snapshot establishes equality. A correct patch changes exactly one record relative to that same base, so all retained records must already equal the target. A mismatched patch cannot affect the table. On that basis, an accepted patch should give the ordinary route selection code the same usable candidate set as the equivalent full snapshot. The [wire tests](../simulator/tests/test_wire_hardening.py) exercise a restart trace from the model, delayed updates during chunk assembly, missed broadcasts and withdrawal.
+A full snapshot establishes equality. A correct patch replaces or removes every changed record relative to that same base. Retained records must already equal the target. A mismatched patch cannot affect the table. On that basis, an accepted patch should give the ordinary route selection code the same usable candidate set as the equivalent full snapshot. The [wire tests](../simulator/tests/test_wire_hardening.py) exercise a restart trace from the model, delayed updates during chunk assembly, missed broadcasts and withdrawal.
 
 The two models are separate bounded checks. There is no machine-checked refinement between them or from the C++ implementation. The link model abstracts complete snapshots as atomic, assumes honest immutable versions and omits rollover, real fragment buffers, filtered destinations, HELLO timing, repair queues and replay-cache implementation. A delayed full snapshot after expiry can temporarily restore old information. The invariants do not imply that every physically unreachable destination disappears immediately.
 

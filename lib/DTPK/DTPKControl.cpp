@@ -280,81 +280,108 @@ void DTPK::sendCrystPacket()
             static_cast<long>(CRYST_JITTER_MAX_MS + 1u)));
 }
 
+#ifdef DTP_ROUTE_UPDATES
 #ifdef HOST_SIM
-void DTPK::enableRouteDeltas()
+void DTPK::enableRouteDeltas(bool batch, uint8_t maintenance)
 {
     _broadcastRoutes = _crystDatabase.getListOfRoutesV2();
     _broadcastBase = NeighborState{_originSequence, _routeVersion};
     _replay = {};
     _routeDeltas = true;
+    _batchRoutes = batch;
+    _maintenanceMode = maintenance;
 }
+#endif
 
-// Both vectors are sorted by destination. Withdrawals and multiple changes
-// deliberately use full snapshots. No per-neighbor copy of the table.
-static bool oneChange(const std::vector<NeighborRecordV2> &base,
+// Diff two sorted snapshots in one pass. Stop before exceeding a single
+// radio frame. Never send a partial patch or split a withdrawal from an edit.
+static bool routeDiff(const std::vector<NeighborRecordV2> &base,
                       const std::vector<NeighborRecordV2> &routes,
-                      NeighborRecordV2 &changed)
+                      bool batch, std::vector<NeighborRecordV2> &edits)
 {
-    size_t i = 0;
-    bool found = false;
-    for (const auto &route : routes)
+    size_t i = 0, j = 0;
+    while (i < base.size() || j < routes.size())
     {
-        if (i < base.size() && base[i].id < route.id)
-            return false;
-        if (i < base.size() && base[i].id == route.id)
+        if (j == routes.size() || (i < base.size() && base[i].id < routes[j].id))
         {
-            const auto &old = base[i++];
-            if (old.sequence == route.sequence && old.distance == route.distance)
-                continue;
+            if (!batch)
+                return false;
+            edits.push_back({base[i++].id, 0, 0});
         }
-        if (found)
+        else
+        {
+            const auto &route = routes[j++];
+            if (i < base.size() && base[i].id == route.id)
+            {
+                const auto &old = base[i++];
+                if (old.sequence == route.sequence && old.distance == route.distance)
+                    continue;
+            }
+            if (!batch && (!edits.empty() || route.distance == 1))
+                return false;
+            edits.push_back(route);
+        }
+        if (batch && (edits.size() >= routes.size() ||
+            sizeof(CrystBatch) + edits.size() * sizeof(NeighborRecordV2) > DATASIZE_LCMM))
             return false;
-        found = true;
-        changed = route;
     }
-    return found && i == base.size();
+    return !edits.empty();
 }
 
 bool DTPK::queueRouteDelta(const std::vector<NeighborRecordV2> &routes,
                            uint16_t target, bool reliable, uint32_t knownVersion)
 {
     const bool announce = target == BROADCAST;
-    CrystDelta delta{CRYST_DELTA, _originSequence, _routeVersion,
-                     _broadcastBase.routeVersion, {}};
+    if (!announce && !knownVersion)
+        return false;
+    RoutePatch patch;
+    patch.origin = _originSequence;
+    patch.version = _routeVersion;
+    patch.base = _broadcastBase.routeVersion;
     bool usable = _broadcastBase.originSequence == _originSequence &&
-        versionNewer(_routeVersion, _broadcastBase.routeVersion) &&
-        oneChange(_broadcastRoutes, routes, delta.record) &&
-        // A directly attached newcomer needs the entire table immediately.
-        delta.record.distance > 1;
+        versionNewer(_routeVersion, patch.base) &&
+        routeDiff(_broadcastRoutes, routes, _batchRoutes, patch.edits);
     if (announce)
     {
         _broadcastBase = NeighborState{_originSequence, _routeVersion};
         _broadcastRoutes = routes;
-        _replay = usable ? delta : CrystDelta{};
+        _replay = usable ? patch : RoutePatch{};
     }
     else
     {
-        // A request can arrive before the jittered broadcast or after a loss.
-        if (!knownVersion)
-            return false;
-        if (!usable && _replay.originSequence == _originSequence &&
-            _replay.routeVersion == _routeVersion)
+        if (!usable && _replay.origin == _originSequence && _replay.version == _routeVersion)
         {
-            delta = _replay;
+            patch = _replay;
             usable = true;
         }
-        if (knownVersion != delta.baseVersion)
+        if (knownVersion != patch.base)
             return false;
     }
-    if (!usable || sizeof(delta) > DATASIZE_LCMM)
+    if (!usable)
         return false;
-    auto *packet = static_cast<CrystDelta *>(malloc(sizeof(delta)));
+    const size_t size = _batchRoutes
+        ? sizeof(CrystBatch) + patch.edits.size() * sizeof(NeighborRecordV2)
+        : sizeof(CrystDelta);
+    if (size > DATASIZE_LCMM)
+        return false;
+    void *packet = malloc(size);
     if (!packet)
         return false;
-    *packet = delta;
-    addPacketToSendingQueue(reinterpret_cast<DTPKPacketUnknown *>(packet),
-                            sizeof(delta), target, 5000, 0, reliable, false,
-                            nullptr, reliable);
+    if (_batchRoutes)
+    {
+        auto *out = static_cast<CrystBatch *>(packet);
+        out->type = CRYST_BATCH;
+        out->originSequence = patch.origin;
+        out->routeVersion = patch.version;
+        out->baseVersion = patch.base;
+        out->count = static_cast<uint8_t>(patch.edits.size());
+        memcpy(out->records, patch.edits.data(), size - sizeof(CrystBatch));
+    }
+    else
+        *static_cast<CrystDelta *>(packet) = {CRYST_DELTA, patch.origin, patch.version,
+                                              patch.base, patch.edits.front()};
+    addPacketToSendingQueue(static_cast<DTPKPacketUnknown *>(packet), size,
+                            target, 5000, 0, reliable, false, nullptr, reliable);
     return true;
 }
 #endif
@@ -369,8 +396,8 @@ void DTPK::queueCrystSnapshot(uint16_t target, bool reliable, uint32_t knownVers
         _packetRequests.end(),
         [target](DTPKPacketRequest &request) {
             if (!request.packet || (request.packet->type != CRYST
-#ifdef HOST_SIM
-                && request.packet->type != CRYST_DELTA
+#ifdef DTP_ROUTE_UPDATES
+                && request.packet->type != CRYST_DELTA && request.packet->type != CRYST_BATCH
 #endif
                 ) ||
                 request.target != target)
@@ -407,7 +434,7 @@ void DTPK::queueCrystSnapshot(uint16_t target, bool reliable, uint32_t knownVers
     if (chunkCountSize > MAX_CRYST_CHUNKS)
         return;
 
-#ifdef HOST_SIM
+#ifdef DTP_ROUTE_UPDATES
     if (!_mobileEndpoint && _routeDeltas && queueRouteDelta(routes, target, reliable, knownVersion))
         return;
 #endif
@@ -490,7 +517,7 @@ void DTPK::sendCrystRequest(uint16_t neighbor)
     }
 
     size_t bytes = sizeof(DTPKPacketCrystRequest);
-#ifdef HOST_SIM
+#ifdef DTP_ROUTE_UPDATES
     const auto known = _neighborState.find(neighbor);
     if (_routeDeltas && known != _neighborState.end() && known->second.routeVersion)
         bytes = sizeof(CrystRepair);
@@ -499,7 +526,7 @@ void DTPK::sendCrystRequest(uint16_t neighbor)
     if (!packet)
         return;
 
-#ifdef HOST_SIM
+#ifdef DTP_ROUTE_UPDATES
     if (bytes == sizeof(CrystRepair))
     {
         auto *repair = reinterpret_cast<CrystRepair *>(packet);

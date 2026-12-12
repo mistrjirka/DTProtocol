@@ -47,8 +47,8 @@ public:
                                const NeighborRecordV2 *records,
                                size_t count);
 
-#ifdef HOST_SIM
-    bool updateFromDelta(uint16_t from, uint16_t origin, const NeighborRecordV2 &record);
+#ifdef DTP_ROUTE_UPDATES
+    bool updateFromDelta(uint16_t from, uint16_t origin, const NeighborRecordV2 *edits, size_t count);
 #endif
     bool removeNeighbor(uint16_t from);
 

@@ -37,6 +37,12 @@ def distance(net, src, dst):
     return None
 
 
+def enable_updates(node, row):
+    batch = int(row.get("batch", False))
+    maintenance = row.get("maintenance", 0)
+    node.command(f"ENABLE_ROUTE_DELTAS {batch} {maintenance}")
+
+
 def schedule(net, row):
     probes = Probes(net)
     frames = net.frames_by_type.copy()
@@ -87,7 +93,7 @@ def schedule(net, row):
             if t == 900 and row.get("repair"):
                 net.nodes[relay].command("REPAIR_EXPERIMENT " + str(row["repair"]))
             if t == 900 and row["delta"]:
-                net.nodes[relay].command("ENABLE_ROUTE_DELTAS")
+                enable_updates(net.nodes[relay], row)
         if queued and t <= 660 and 1 in net.routes(queued):
             row["held"] = probes.send(queued, 1, "held", timeout=60000, sample=30)
             queued = None
@@ -119,7 +125,7 @@ def schedule(net, row):
 
 
 def trial(job):
-    binary, layout, seed, delta, hold, endpoint, repair = job
+    binary, layout, seed, delta, hold, endpoint, repair, batch, maintenance = job
     parents = [5 + (i + seed - 91) % 4 for i in range(4)]
     n = 64 if layout in ("large", "static", "local") else 12
     if n == 64:
@@ -133,13 +139,17 @@ def trial(job):
 
         row = dict(seed=seed, delta=delta, layout=layout, parents=parents,
                    warm=ok, audit=audit, warm_s=net.now / 1000)
+        if maintenance:
+            row["maintenance"] = maintenance
+        if batch:
+            row["batch"] = True
         if endpoint:
             row["endpoints"] = mobile
         # Keep slow or congested starts visible instead of selecting only successes.
         if delta:
             for i in range(1, n + 1):
-                if any(h > 1 for _, h in net.routes(i).values()):
-                    net.nodes[i].command("ENABLE_ROUTE_DELTAS")
+                if batch or any(h > 1 for _, h in net.routes(i).values()):
+                    enable_updates(net.nodes[i], row)
         if repair:
             row["repair"] = repair
             for node in net.nodes.values():
@@ -159,18 +169,22 @@ if __name__ == "__main__":
     p.add_argument("--hold", action="store_true", help="defer return message up to 60 s for a route")
     p.add_argument("--endpoint", action="store_true", help="mobile stations advertise only themselves")
     p.add_argument("--repair", nargs="+", type=int, choices=range(4), default=[0])
+    p.add_argument("--maintenance", nargs="+", type=int, choices=range(4), default=[0])
     versions = p.add_mutually_exclusive_group()
     versions.add_argument("--delta-only", action="store_true")
+    versions.add_argument("--batch", action="store_true")
     versions.add_argument("--full-only", action="store_true")
     args = p.parse_args()
+    if any(args.maintenance) and not args.batch:
+        p.error("--maintenance requires --batch")
     modes = (True, False)
     if args.full_only:
         modes = (False,)
-    elif args.hold or args.delta_only:
+    elif args.hold or args.delta_only or args.batch:
         modes = (True,)
-    jobs = [(args.binary, layout, seed, delta, args.hold, args.endpoint, repair)
+    jobs = [(args.binary, layout, seed, delta, args.hold, args.endpoint, repair, args.batch, maintenance)
             for seed in args.seeds for layout in args.layouts for repair in args.repair
-            for delta in modes]
+            for delta in modes for maintenance in args.maintenance]
     with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
         for fut in concurrent.futures.as_completed([pool.submit(trial, j) for j in jobs]):
             print(json.dumps(fut.result()), flush=True)

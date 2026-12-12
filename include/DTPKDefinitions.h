@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+#if defined(HOST_SIM) || defined(DTP_BATCH_ROUTES)
+#define DTP_ROUTE_UPDATES
+#endif
+
 // High nibble is the on-wire protocol generation. v4 adds transparent
 // application-payload compression. A version bump is intentional: a v3 node
 // must drop compressed frames rather than hand encoded bytes to its application.
@@ -26,8 +30,9 @@ enum DTPKPacketType : uint8_t
     DATA_FRAGMENT = DTPK_WIRE_VERSION | 0x07,
     FRAGMENT_STATUS = DTPK_WIRE_VERSION | 0x08,
     FRAGMENT_QUERY = DTPK_WIRE_VERSION | 0x09,
-#ifdef HOST_SIM
+#ifdef DTP_ROUTE_UPDATES
     CRYST_DELTA = DTPK_WIRE_VERSION | 0x0A,
+    CRYST_BATCH = DTPK_WIRE_VERSION | 0x0B,
 #endif
 };
 
@@ -203,7 +208,7 @@ typedef struct __attribute__((packed))
     uint32_t routeVersion;
 } DTPKPacketCrystRequest;
 
-#ifdef HOST_SIM
+#ifdef DTP_ROUTE_UPDATES
 // Experimental one-record update and optional receiver digest for replay.
 struct __attribute__((packed)) CrystDelta
 {
@@ -213,6 +218,17 @@ struct __attribute__((packed)) CrystDelta
     uint32_t baseVersion;
     NeighborRecordV2 record;
 };
+// Exact length is required. A withdrawal has zero sequence AND distance.
+struct __attribute__((packed)) CrystBatch
+{
+    DTPKPacketType type;
+    uint16_t originSequence;
+    uint32_t routeVersion;
+    uint32_t baseVersion;
+    uint8_t count;
+    NeighborRecordV2 records[];
+};
+static_assert(sizeof(CrystBatch) == 12, "unexpected batch layout");
 struct __attribute__((packed)) CrystRepair
 {
     DTPKPacketCrystRequest request;

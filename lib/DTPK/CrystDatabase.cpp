@@ -380,19 +380,27 @@ bool CrystDatabase::updateFromCrystPacket(uint16_t from,
     return rebuildCache();
 }
 
-#ifdef HOST_SIM
+#ifdef DTP_ROUTE_UPDATES
 bool CrystDatabase::updateFromDelta(uint16_t from, uint16_t origin,
-                                    const NeighborRecordV2 &record)
+                                    const NeighborRecordV2 *edits, size_t count)
 {
-    // Reuse the normal snapshot validation and route selection. The database
-    // stores the usable part of each neighbor's advertisement, including
-    // candidates which are not the current best route.
+    // Rebuild only once, including all non-selected candidates. The receiver
+    // validated the complete list and checked our base before calling here.
     std::vector<NeighborRecordV2> merged;
-    for (const auto &candidate : routesByNeighbor.at(from))
-        if (candidate.destination != from && candidate.destination != record.id)
+    const auto &previous = routesByNeighbor.at(from);
+    merged.reserve(previous.size() + count);
+    for (const auto &candidate : previous)
+    {
+        const auto *pos = std::lower_bound(edits, edits + count, candidate.destination,
+            [](const NeighborRecordV2 &e, uint16_t dest) { return e.id < dest; });
+        if (candidate.destination != from &&
+            (pos == edits + count || pos->id != candidate.destination))
             merged.push_back({candidate.destination, candidate.sequence,
                               candidate.neighborMetric});
-    merged.push_back(record);
+    }
+    for (size_t i = 0; i < count; ++i)
+        if (edits[i].distance)
+            merged.push_back(edits[i]);
     return updateFromCrystPacket(from, origin, merged.data(), merged.size());
 }
 #endif

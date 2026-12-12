@@ -6,16 +6,16 @@ One sender, one receiving neighbor, two advertised destinations.
 0 means absent. Nonzero values are opaque, distinct route records.
 The sender identifies immutable snapshots by (epoch, version). The message's
 target.table is a reference copy for checking, NOT part of the delta payload.
-The receiver reads only the changed field for a delta. A full message models
+The receiver reads only the selected keys for a delta. A full message models
 a completely assembled snapshot. The set permits arbitrary order and loss.
 *)
-CONSTANTS MaxChanges, MaxInFlight, Fault
+CONSTANTS MaxChanges, MaxInFlight, Fault, Batch
 Keys == {1, 2}
 Tables == [Keys -> 0..2]
 Empty == <<0, 0>>
 Snapshot(e, v, t) == [epoch |-> e, ver |-> v, table |-> t]
 Unknown == Snapshot(0, 0, Empty)
-Full(s) == [target |-> s, base |-> 0, key |-> 0]
+Full(s) == [target |-> s, base |-> 0, keys |-> {}]
 
 VARIABLES current, changes, applied, installed, air, stable
 vars == <<current, changes, applied, installed, air, stable>>
@@ -31,8 +31,9 @@ Init ==
 Encode(before, after) ==
     LET edits == {k \in Keys : before.table[k] # after.table[k]}
         writes == {k \in edits : after.table[k] # 0}
-    IN IF Cardinality(writes) = 1 /\ (writes = edits \/ Fault = "omitRemoval")
-       THEN [target |-> after, base |-> before.ver, key |-> CHOOSE k \in writes : TRUE]
+        payload == IF Fault = "omitRemoval" THEN writes ELSE edits
+    IN IF Batch \/ (Cardinality(writes) = 1 /\ writes = payload)
+       THEN [target |-> after, base |-> before.ver, keys |-> payload]
        ELSE Full(after)
 
 Change(t, gap) ==
@@ -67,7 +68,7 @@ Newer(s) ==
 
 Accept(m) ==
     /\ Newer(m.target)
-    /\ \/ m.key = 0
+    /\ \/ m.base = 0
        \/ /\ applied.ver > 0
           /\ (Fault = "skipBase" \/ m.base = applied.ver)
           /\ (Fault = "skipEpoch" \/ m.target.epoch = applied.epoch)
@@ -77,8 +78,9 @@ Deliver(m) ==
     /\ air' \in {air, air \ {m}}
     /\ IF Accept(m)
        THEN /\ applied' = m.target
-            /\ installed' = IF m.key = 0 THEN m.target.table
-                            ELSE [installed EXCEPT ![m.key] = m.target.table[m.key]]
+            /\ installed' = IF m.base = 0 THEN m.target.table
+                            ELSE [k \in Keys |-> IF k \in m.keys
+                                  THEN m.target.table[k] ELSE installed[k]]
        ELSE UNCHANGED <<applied, installed>>
     /\ UNCHANGED <<current, changes, stable>>
 

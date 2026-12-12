@@ -586,13 +586,16 @@ def test_route_delta_requires_exact_state_and_preserves_other_routes():
         assert net.routes(2) == {1: (1, 1), 7: (1, 2)}
 
 
-def test_missed_delta_repaired_by_unicast():
+@pytest.mark.parametrize("batch", [False, True])
+def test_missed_delta_repaired_by_unicast(batch):
+    kind = bytes([0x4B if batch else 0x4A])
+
     class DropBroadcast(CppNetwork):
         dropped = False
         replayed = False
 
         def _firmware_deliver(self, sender, receiver, receiver_epoch, wire_target, payload):
-            if (sender, receiver) == (2, 1) and payload[3:4] == b"\x4a":
+            if (sender, receiver) == (2, 1) and payload[3:4] == kind:
                 if wire_target == 0:
                     self.dropped = True
                     return
@@ -609,13 +612,12 @@ def test_missed_delta_repaired_by_unicast():
         net.add_node(4)
         net.add_link(3, 4, latency_ms=0, jitter_ms=0)
         for node in net.nodes.values():
-            node.command("ENABLE_ROUTE_DELTAS")
+            node.command(f"ENABLE_ROUTE_DELTAS {int(batch)}")
         net.run(120_000)
         assert net.dropped and net.replayed
         assert net.routes(1)[4] == (2, 3)
 
-        # A removal cannot be represented by this packet. The replacement
-        # snapshot must withdraw the lost destination and retain the others.
+        # Removal must work through either a snapshot or a batch replay.
         net.set_link(3, 4, False)
         net.run(300_000)
         assert 4 not in net.routes(1)
@@ -671,3 +673,94 @@ def test_mobile_endpoint_withdraws_transit_and_can_return_to_relay():
                           and any(ok == 1 for ok, _ in net.app_acks(2)), net.now + 90_000)
         net.nodes[2].command("MOBILE_ENDPOINT 0")
         assert _run_until(net, connected, net.now + 120_000)
+
+
+def test_batch_validates_all_edits_before_applying_and_cannot_replay_stale_changes():
+    with CppNetwork(seed=975, tick_ms=25) as net:
+        net.add_node(2)
+        net.nodes[2].command("ENABLE_ROUTE_DELTAS 1")
+
+        def inject(frame):
+            _inject_when_receiving(net, 2, 1, 0, frame)
+
+        def batch(pid, edits, base=10, version=12, origin=7):
+            return struct.pack("<BHBHIIB", 0, pid, 0x4B, origin, version, base, len(edits)) + b"".join(
+                struct.pack("<HHB", *edit) for edit in edits)
+
+        patch = [(5, 0, 0), (6, 12, 2), (9, 17, 1)]
+        inject(batch(1, patch))
+        assert not net.routes(2)
+        inject(_cryst_records_frame(2, 7, 10, 0, 1, [(5, 11, 1), (6, 11, 3), (7, 11, 1)]))
+        initial = {1: (1, 1), 5: (1, 2), 6: (1, 4), 7: (1, 2)}
+        assert net.routes(2) == initial
+        for bad in (batch(3, patch, base=9), batch(4, patch, origin=6),
+                    batch(5, patch)[:-5], batch(6, patch) + b"x",
+                    batch(7, patch + [(9, 0, 0)]), batch(8, patch + [(8, 0, 0)]),
+                    batch(9, patch + [(10, 9, 0)]), batch(10, patch + [(10, 0, 1)]),
+                    batch(11, []), batch(12, [(1, 11, 2)])):
+            inject(bad)
+            assert net.routes(2) == initial
+        inject(batch(13, patch))
+        final = {1: (1, 1), 6: (1, 3), 7: (1, 2), 9: (1, 2)}
+        assert net.routes(2) == final
+        inject(batch(14, [(9, 0, 0)], version=13))
+        inject(batch(15, [(7, 0, 0)], version=12))
+        assert net.routes(2) == final
+        inject(batch(16, [(9, 0, 0)], base=12, version=13))
+        assert net.routes(2) == {1: (1, 1), 6: (1, 3), 7: (1, 2)}
+
+
+def test_matching_probe_skips_snapshot_only_for_exact_digest():
+    class Monitor(CppNetwork):
+        def _firmware_deliver(self, sender, receiver, epoch, target, payload):
+            if sender == 1 and receiver == 2:
+                self.packets.append(payload)
+            super()._firmware_deliver(sender, receiver, epoch, target, payload)
+
+    with Monitor(seed=982, tick_ms=25) as net:
+        net.packets = []
+        for i in (1, 2):
+            net.add_node(i)
+            net.nodes[i].command("ENABLE_ROUTE_DELTAS 1 3")
+        net.add_link(1, 2, latency_ms=0, jitter_ms=0)
+        net.run(120_000)
+        assert net.routes(2)[1] == (1, 1)
+        hellos = [p for p in net.packets if p[3:4] == b"\x44"]
+        origin, version = struct.unpack_from("<HI", hellos[-1], 4)
+        for pid, epoch, known, expect in ((301, origin, version, False),
+                                          (302, origin + 1, version, True),
+                                          (303, origin, version + 1, True)):
+            net.packets.clear()
+            request = struct.pack("<BHBHIHI", 0, pid, 0x45, net._node_origin_sequence[2],
+                                  1, epoch, known)
+            _inject_when_receiving(net, 1, 2, 1, request)
+            net.run(net.now + 5000)
+            assert any(p[3:4] == b"\x40" for p in net.packets) == expect
+        net.set_link(1, 2, False)
+        net.run(net.now + 145_000)
+        assert 1 not in net.routes(2) and 2 not in net.routes(1)
+        net.set_link(1, 2, True)
+        net.run(net.now + 60_000)
+        assert net.routes(1)[2] == (2, 1) and net.routes(2)[1] == (1, 1)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_cold_batch_chain_learns_and_withdraws_even_with_legacy_receiver(legacy):
+    with CppNetwork(seed=977, tick_ms=25) as net:
+        for i in range(1, 6):
+            net.add_node(i)
+            if not (legacy and i == 1):
+                net.nodes[i].command("ENABLE_ROUTE_DELTAS 1 3")
+            if i > 1:
+                net.add_link(i - 1, i, latency_ms=0, jitter_ms=0)
+        net.run(150_000)
+        assert net.routes(1)[5] == (2, 4)
+        net.set_link(4, 5, False)
+        net.run(350_000)
+        assert 5 not in net.routes(1) and net.routes(1)[4] == (2, 3)
+        net.set_link(4, 5, True)
+        net.run(480_000)
+        assert net.routes(1)[5] == (2, 4)
+        assert net.send(1, 5, b"back", timeout_ms=60_000, e2e_ack=True)
+        assert _run_until(net, lambda: _received_payloads(net, 5) == [b"back"]
+                          and any(ok == 1 for ok, _ in net.app_acks(1)), net.now + 90_000)

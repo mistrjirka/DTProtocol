@@ -19,7 +19,7 @@ class DTPK
 {
 public:
 #ifdef HOST_SIM
-    void enableRouteDeltas();
+    void enableRouteDeltas(bool batch = false, uint8_t maintenance = 0);
     void setRepairExperiment(uint8_t mode) { _repairMode = mode; }
 #endif
     // The callback receives only the DTPK payload. The LCMM/MAC transport
@@ -509,10 +509,29 @@ private:
     struct ForwardedRepair { uint16_t sequence; uint32_t when; };
     uint8_t _repairMode = 0;
     std::unordered_map<uint16_t, ForwardedRepair> _forwardedRepairs;
+#endif
+#ifdef DTP_ROUTE_UPDATES
+    static constexpr uint8_t SKIP_MATCHING_SNAPSHOT = 1;
+    static constexpr uint8_t BACK_OFF_STABLE_HELLO = 2;
+#ifdef DTP_BATCH_ROUTES
+    bool _routeDeltas = true;
+    bool _batchRoutes = true;
+    uint8_t _maintenanceMode = SKIP_MATCHING_SNAPSHOT | BACK_OFF_STABLE_HELLO;
+#else
     bool _routeDeltas = false;
-    NeighborState _broadcastBase;
+    bool _batchRoutes = false;
+    uint8_t _maintenanceMode = 0;
+#endif
+    uint32_t _lastRouteChange = 0;
+    NeighborState _broadcastBase{};
     std::vector<NeighborRecordV2> _broadcastRoutes;
-    CrystDelta _replay{};
+    struct RoutePatch {
+        uint16_t origin = 0;
+        uint32_t version = 0;
+        uint32_t base = 0;
+        std::vector<NeighborRecordV2> edits;
+    };
+    RoutePatch _replay{};
     bool queueRouteDelta(const std::vector<NeighborRecordV2> &routes,
                          uint16_t target, bool reliable, uint32_t knownVersion);
     void parseRouteDelta(const ReceivedPacket &packet);

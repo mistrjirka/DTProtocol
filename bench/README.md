@@ -1,5 +1,7 @@
 # DTProtocol on four 433 MHz boards
 
+[Batched routes and quieter relays](BATCHES.md) compares the new opt-in firmware with the earlier mobile experiment.
+
 [Message service, relay failures and mobility](SERVICE.md) compares 64-node routes and eight mixed-network layouts.
 
 [Adding one node to a running mesh](JOIN.md) estimates first-message delay, routing airtime and the impact on existing traffic up to 64 → 65 nodes.

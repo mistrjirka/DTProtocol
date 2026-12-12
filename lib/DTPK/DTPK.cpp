@@ -103,8 +103,8 @@ bool DTPK::maySendDuringEndToEndWait(DTPKPacketType type)
     // Deferring one request is safe because the already-known active route and
     // SEQ_REQ/CRYST repair remain live; the queued request is coalesced and sent
     // immediately after the application transaction closes.
-#ifdef HOST_SIM
-    if (type == CRYST_DELTA)
+#ifdef DTP_ROUTE_UPDATES
+    if (type == CRYST_DELTA || type == CRYST_BATCH)
         return true;
 #endif
     return type == CRYST || type == HELLO || type == SEQ_REQ ||
@@ -237,6 +237,12 @@ bool DTPK::hasKnownDirectNeighbor() const
 uint32_t DTPK::effectiveHelloPeriodMs() const
 {
     uint32_t period = HELLO_PERIOD_MS;
+#ifdef DTP_ROUTE_UPDATES
+    // Maximum interval with jitter is 24 seconds, below suspicion at 30.
+    if ((_maintenanceMode & BACK_OFF_STABLE_HELLO) && !_mobileHint && !_mobileEndpoint &&
+        hasKnownDirectNeighbor() && uint32_t(_currentTime - _lastRouteChange) >= 60000u)
+        period = 20000u;
+#endif
     if (_mobileHint)
         period = hasKnownDirectNeighbor()
                      ? MOBILE_HELLO_PERIOD_MS
@@ -452,8 +458,8 @@ void DTPK::setMobileEndpoint(bool enabled)
     auto end = std::remove_if(_packetRequests.begin(), _packetRequests.end(),
         [](DTPKPacketRequest &r) {
             if (!r.packet || (r.packet->type != CRYST && r.packet->type != HELLO
-#ifdef HOST_SIM
-                && r.packet->type != CRYST_DELTA
+#ifdef DTP_ROUTE_UPDATES
+                && r.packet->type != CRYST_DELTA && r.packet->type != CRYST_BATCH
 #endif
                 ))
                 return false;
@@ -462,7 +468,7 @@ void DTPK::setMobileEndpoint(bool enabled)
             return true;
         });
     _packetRequests.erase(end, _packetRequests.end());
-#ifdef HOST_SIM
+#ifdef DTP_ROUTE_UPDATES
     _broadcastBase = {};
     _broadcastRoutes.clear();
     _replay = {};
@@ -475,6 +481,9 @@ void DTPK::setMobileEndpoint(bool enabled)
 void DTPK::markRoutingChanged(const char *reason)
 {
     (void)reason;
+#ifdef DTP_ROUTE_UPDATES
+    _lastRouteChange = _currentTime;
+#endif
     // An endpoint's advertised list is always empty. Local route changes
     // must not generate new versions, otherwise peers request useless repairs.
     if (_mobileEndpoint)
