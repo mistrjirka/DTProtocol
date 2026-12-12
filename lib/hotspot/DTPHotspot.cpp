@@ -27,6 +27,7 @@ netif mesh;
 esp_netif_t *wifi;
 netif *lan;
 netif_input_fn normalInput;
+netif_output_fn normalOutput;
 httpd_handle_t http;
 std::atomic<bool> enabled{false};
 std::atomic<unsigned> drops{0}, sent{0}, received{0};
@@ -85,6 +86,15 @@ err_t meshInit(netif *n)
     n->mtu=212; // TCP advertises a small receive MSS. DTP can still carry 1500 bytes.
     n->output=output;
     return ERR_OK;
+}
+
+// ESP-IDF may select the AP by source address for local TCP/UDP replies.
+// Route replies for a different node back to LoRa, never ARP on Wi-Fi.
+err_t lanOutput(netif *n,pbuf *p,const ip4_addr_t *dest)
+{
+    if (ip4_addr1(dest)==10 && ip4_addr2(dest)==77 && ip4_addr3(dest)!=me)
+        return enqueue(p,0,false);
+    return normalOutput(n,p,dest);
 }
 
 err_t lanInput(pbuf *p, netif *n)
@@ -315,6 +325,7 @@ void udpService()
     uint8_t bytes[129];
     int n=recvfrom(echoSocket,bytes,sizeof(bytes),MSG_DONTWAIT,
                    reinterpret_cast<sockaddr *>(&peer),&len);
+    if (n>0) Serial.printf("UDP received %d bytes\\n",n);
     if (n>0 && n<=128 && ntohs(peer.sin_port)!=7777 &&
         (ntohl(peer.sin_addr.s_addr)>>16)==0x0a4d)
         sendto(echoSocket,bytes,n,MSG_DONTWAIT,reinterpret_cast<sockaddr *>(&peer),len);
@@ -481,6 +492,10 @@ void tick()
     // ESP-IDF installs the default input callback asynchronously on AP start.
     if (netif_is_up(lan) && lan->input && lan->input!=lanInput) {
         normalInput=lan->input;
+        if (lan->output!=lanOutput) {
+            normalOutput=lan->output;
+            lan->output=lanOutput;
+        }
         lan->input=lanInput;
     }
     sendText();
