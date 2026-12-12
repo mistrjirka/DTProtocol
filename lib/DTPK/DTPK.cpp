@@ -804,6 +804,13 @@ void DTPK::sendingDeamon()
             immediateApplicationResponse =
                 (generic->flags & DTPK_FLAG_DEBUG_ECHO) != 0;
         }
+#ifdef HOST_SIM
+        // Dense-network experiment. Keep queued peers in order and allow
+        // unrelated work through during the quiet interval.
+        if (type == CRYST_REQ && _tableRequestInterval && _lastHeard.size() >= 6 &&
+            _lastTableRequest && uint32_t(_currentTime - _lastTableRequest) < _tableRequestInterval)
+            continue;
+#endif
         const bool urgentCrystRequest =
             type == CRYST_REQ && hasUrgentRouteRepair() &&
             !_lastLivenessProbe.count(request.target);
@@ -1007,6 +1014,10 @@ void DTPK::sendingDeamon()
         return;
     }
 
+#ifdef HOST_SIM
+    if (_tableRequestInterval && request.packet->type == CRYST_REQ && _lastHeard.size() >= 6)
+        _lastTableRequest = _currentTime;
+#endif
     if (request.queueClass == TX_REPAIR)
     {
         if (_repairBurst < 0xffu)

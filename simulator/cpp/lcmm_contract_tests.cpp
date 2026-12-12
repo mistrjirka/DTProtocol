@@ -12,8 +12,10 @@ int main(int argc, char **argv) {
     hostsim::reset(1, 123);
     MAC::initialize(1);
 
+    int deliveries = 0;
     LCMM::initialize(
-        [](LCMMPacketDataReceive *packet, uint32_t) {
+        [&](LCMMPacketDataReceive *packet, uint32_t) {
+            ++deliveries;
             std::free(packet);
         },
         [](uint16_t, bool) {});
@@ -297,6 +299,101 @@ int main(int argc, char **argv) {
         hostsim::set_time_ms(3000000000ULL);
         lcmm->loop();
         assert(callbacks == 1 && !lcmm->isSending());
+    }
+
+    if (runCase("deferred-ack")) {
+        hostsim::reset(1, 123);
+        const auto inbound = [](uint16_t peer, uint8_t id) {
+            assert(hostsim::inject_frame(peer, 1, {PACKET_TYPE_DATA_ACK, id, 0x31, 0xaa}));
+        };
+        const auto expectAck = [&](uint16_t peer, uint8_t id) {
+            assert(hostsim::pop_tx(frame));
+            assert(frame.target == peer && frame.payload == ackBytes(0x3100u + id));
+            assert(lcmm->isSending());
+            hostsim::phy_done(frame.token);
+        };
+        // Default queues transient denials without an explicit opt-in.
+        hostsim::set_next_send_result(MAC_SEND_DUTY_CYCLE, 10);
+        inbound(2, 1);
+        lcmm->loop();
+        assert(!hostsim::pop_tx(frame));
+        hostsim::set_time_ms(10);
+        lcmm->loop();
+        expectAck(2, 1);
+        hostsim::reset(1, 123);
+        lcmm->setDeferredLinkAcks(false);
+        // Disabled profile preserves the historical retry-only behavior.
+        const int initial = deliveries;
+        hostsim::set_next_send_result(MAC_SEND_DUTY_CYCLE, 10);
+        inbound(2, 1);
+        hostsim::set_time_ms(10);
+        lcmm->loop();
+        assert(deliveries == initial + 1 && !hostsim::pop_tx(frame));
+        lcmm->setDeferredLinkAcks(true);
+
+        // A denied link ACK never blocks delivery. Coalesce only equal pairs.
+        for (auto peer : {2, 2, 3, 4, 5, 6}) {
+            hostsim::set_next_send_result(MAC_SEND_DUTY_CYCLE, 50);
+            inbound(static_cast<uint16_t>(peer), 7);
+            lcmm->loop();
+        }
+        assert(deliveries == initial + 7 && !hostsim::pop_tx(frame));
+        hostsim::set_time_ms(60);
+        hostsim::set_next_send_result(MAC_SEND_CHANNEL_BUSY_TIMEOUT, 0);
+        lcmm->loop();
+        assert(!hostsim::pop_tx(frame));
+        hostsim::set_time_ms(70);
+        for (uint16_t peer = 2; peer <= 5; ++peer) {
+            lcmm->loop();
+            expectAck(peer, 7);
+        }
+        lcmm->loop();
+        assert(!hostsim::pop_tx(frame) && !lcmm->isSending());
+
+        // No stale debt after a duplicate succeeds or after a fatal denial.
+        hostsim::set_next_send_result(MAC_SEND_BUSY);
+        inbound(2, 8);
+        inbound(2, 8);
+        expectAck(2, 8);
+        lcmm->loop();
+        lcmm->loop();
+        assert(!hostsim::pop_tx(frame));
+        hostsim::set_next_send_result(MAC_SEND_RADIO_ERROR);
+        inbound(2, 9);
+        lcmm->loop();
+        assert(!hostsim::pop_tx(frame));
+
+        // Expiry survives millis wrap, including a duplicate near expiry.
+        hostsim::set_time_ms(0xfffffff0ULL);
+        hostsim::set_next_send_result(MAC_SEND_DUTY_CYCLE, 2600);
+        inbound(2, 10);
+        hostsim::set_time_ms(0xfffffff0ULL + 2500);
+        hostsim::set_next_send_result(MAC_SEND_BUSY, 100);
+        inbound(2, 10);
+        hostsim::set_time_ms(0xfffffff0ULL + 2600);
+        lcmm->loop();
+        lcmm->loop();
+        assert(!hostsim::pop_tx(frame));
+
+        // While waiting for our ACK we can repay a different peer. Neither
+        // a timer nor the other peer may finish our original transaction.
+        hostsim::reset(1, 123);
+        int callbacks = 0;
+        const auto sent = lcmm->sendPacketSingle(true, 2, payload, sizeof(payload),
+            [&](uint16_t token, bool ok) { assert(ok && token); ++callbacks; }, 3000, 1);
+        assert(sent && hostsim::pop_tx(frame));
+        hostsim::phy_done(frame.token);
+        hostsim::set_next_send_result(MAC_SEND_BUSY, 15);
+        inbound(3, 11);
+        lcmm->loop();
+        hostsim::set_time_ms(15);
+        lcmm->loop();
+        expectAck(3, 11);
+        assert(hostsim::inject_frame(3, 1, ackBytes(sent)));
+        assert(callbacks == 0 && lcmm->isSending());
+        assert(hostsim::inject_frame(2, 1, ackBytes(sent)));
+        assert(callbacks == 1 && !lcmm->isSending());
+        lcmm->setDeferredLinkAcks(false);
     }
 
     return 0;

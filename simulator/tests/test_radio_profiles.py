@@ -33,10 +33,10 @@ def test_radio_profile_json_round_trip_preserves_separate_duty_policy():
     assert restored.links == scenario.links
 
 
-def test_region_selection_does_not_throttle_or_change_liveness_by_default():
+def test_region_pacing_defaults_preserve_liveness():
     for radio_profile in ("unconstrained", "eu433", "eu868", "eu869-high-duty"):
         net = _network(radio_profile)
-        assert net.duty_cycle_percent == 0.0
+        assert net.duty_cycle_percent == (30.0 if radio_profile == "eu433" else 0.0)
         assert net.profile.neighbor_expiry_ms == 120_000
 
 

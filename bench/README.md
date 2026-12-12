@@ -1,5 +1,7 @@
 # DTProtocol on four 433 MHz boards
 
+[Deferred link ACKs and radio duty limits](ACK_DUTY.md) compares two Heltecs with simulated links, dense groups and 64-node trees.
+
 [Batched routes and quieter relays](BATCHES.md) compares the new opt-in firmware with the earlier mobile experiment.
 
 [Message service, relay failures and mobility](SERVICE.md) compares 64-node routes and eight mixed-network layouts.

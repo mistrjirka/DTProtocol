@@ -1,5 +1,10 @@
 #ifndef LCMM_LAYER_H
 #define LCMM_LAYER_H
+
+// A global build flag of -DDTP_DEFER_LINK_ACK=0 restores immediate-only ACKs.
+#ifndef DTP_DEFER_LINK_ACK
+#define DTP_DEFER_LINK_ACK 1
+#endif
 #include <cstdint>
 #include "generalsettings.h"
 #include "mac.h"
@@ -89,6 +94,12 @@ public:
                             uint32_t timeout = 3000, uint8_t attempts = 3);
   void loop();
   bool isSending();
+#ifdef HOST_SIM
+  void setDeferredLinkAcks(bool enabled) {
+    deferLinkAcks = enabled;
+    if (!enabled) pendingAckCount = 0;
+  }
+#endif
   // End-to-end confirmation can arrive before a missing first-hop ACK.
   // Never synthesize link success or cancel a different transmission.
   bool retireRetry(uint16_t id);
@@ -114,6 +125,24 @@ private:
   };
   static std::queue<PendingReceive> pendingReceived;
   static void linkAckTransmitDone();
+  static uint8_t sendLinkAck(uint16_t target, uint16_t id);
+#if defined(HOST_SIM) || DTP_DEFER_LINK_ACK
+  struct PendingAck {
+    uint16_t target, id;
+    uint32_t received;
+  };
+  static constexpr uint8_t ackCapacity = 4;
+  PendingAck pendingAcks[ackCapacity];
+  uint8_t pendingAckCount = 0;
+#ifdef HOST_SIM
+  bool deferLinkAcks = DTP_DEFER_LINK_ACK != 0;
+#else
+  static constexpr bool deferLinkAcks = true;
+#endif
+  void removeAck(uint8_t index);
+  void expireAcks(uint32_t now);
+  void serviceAcks();
+#endif
   void deliverPendingReceived();
 
   static uint16_t noAckId;

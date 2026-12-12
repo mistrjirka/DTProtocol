@@ -1,0 +1,50 @@
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 401, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 281860.09599999967, "collisions": 1634}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 401, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"1": 86963, "2": 47092, "3": 85934}, "air_ms": 203840.51199999888, "collisions": 1713}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 402, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 277470.72, "collisions": 1643}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 402, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 121766, "3": 38438}, "air_ms": 210680.31999999858, "collisions": 1667}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 403, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 276585.98399999924, "collisions": 1605}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 403, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 80847}, "air_ms": 199648.2559999994, "collisions": 1772}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 404, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 281582.07999999874, "collisions": 1710}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 404, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 211600.8959999982, "collisions": 1748}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 405, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 278439.9359999991, "collisions": 1828}
+{"scenario": "roam", "mode": "hold", "duty": 10, "seed": 405, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 82108, "2": 48485}, "air_ms": 210258.943999999, "collisions": 1581}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 401, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 312529.40799999883, "collisions": 2180}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 401, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 34233, "1": 4537, "2": 25838}, "air_ms": 220154.3679999992, "collisions": 2070}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 402, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 305663.99999999884, "collisions": 1927}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 402, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"1": 4758, "2": 77963}, "air_ms": 216508.92799999897, "collisions": 1899}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 403, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 310896.12799999875, "collisions": 2023}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 403, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"1": 12608}, "air_ms": 209743.8719999988, "collisions": 1613}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 404, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 306863.1039999997, "collisions": 2041}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 404, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 90058, "1": 65758, "2": 64258}, "air_ms": 221703.67999999918, "collisions": 1921}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 405, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 313262.0799999996, "collisions": 1934}
+{"scenario": "roam", "mode": "hold", "duty": 20, "seed": 405, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 73750, "2": 31473}, "air_ms": 215661.05599999928, "collisions": 2157}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 401, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 62663}, "air_ms": 316704.7679999989, "collisions": 2021}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 401, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 7852, "1": 1258, "2": 38983, "3": 40408}, "air_ms": 205548.5439999996, "collisions": 1670}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 402, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 311720.9599999997, "collisions": 1956}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 402, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"2": 36860}, "air_ms": 216679.42399999907, "collisions": 1876}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 403, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 317352.44799999945, "collisions": 2089}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 403, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 23347, "2": 27833}, "air_ms": 219141.63199999923, "collisions": 1922}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 404, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 311388.15999999945, "collisions": 2038}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 404, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"2": 35358, "3": 23908}, "air_ms": 220009.9839999994, "collisions": 2036}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 405, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 315906.5599999985, "collisions": 2000}
+{"scenario": "roam", "mode": "hold", "duty": 30, "seed": 405, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 51483, "1": 34322, "3": 31210}, "air_ms": 222128.6399999988, "collisions": 1983}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 401, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 324573.6959999989, "collisions": 1806}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 401, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"1": 1458, "2": 30133, "3": 32445}, "air_ms": 193298.4319999995, "collisions": 1622}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 402, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 323688.95999999903, "collisions": 1981}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 402, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 55683, "1": 28158, "2": 25990, "3": 23908}, "air_ms": 224846.8479999993, "collisions": 1870}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 403, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 325449.21599999844, "collisions": 1947}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 403, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 23338}, "air_ms": 202787.3279999996, "collisions": 1848}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 404, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 322354.1759999988, "collisions": 1992}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 404, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"1": 33715, "2": 27365, "3": 26358}, "air_ms": 216326.6559999989, "collisions": 2011}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 405, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 323144.7039999983, "collisions": 1767}
+{"scenario": "roam", "mode": "hold", "duty": 50, "seed": 405, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"1": 11740, "2": 29333, "3": 20683}, "air_ms": 215736.83199999935, "collisions": 1884}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 401, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"1": 58113}, "air_ms": 331555.83999999985, "collisions": 2083}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 401, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 4292, "1": 7617, "2": 26558, "3": 25142}, "air_ms": 208582.65600000008, "collisions": 1892}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 402, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 331482.62399999826, "collisions": 2081}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 402, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"2": 42342, "3": 41208}, "air_ms": 210653.6959999997, "collisions": 2161}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 403, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 332307.9680000003, "collisions": 2061}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 403, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"2": 40776, "3": 23733}, "air_ms": 214346.7519999987, "collisions": 1951}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 404, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 336541.69599999883, "collisions": 2072}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 404, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 11267, "2": 29967}, "air_ms": 210649.5999999995, "collisions": 2124}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 405, "interval": 0, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {}, "air_ms": 327527.4239999988, "collisions": 2071}
+{"scenario": "roam", "mode": "hold", "duty": 100, "seed": 405, "interval": 30, "attempts": 4, "accepted": [0, 1, 2, 3], "received": {"0": 79308, "2": 18551, "3": 22642}, "air_ms": 209267.20000000007, "collisions": 2097}

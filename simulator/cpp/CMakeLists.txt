@@ -119,6 +119,10 @@ add_test(NAME production_mac_eu869_high_duty
          COMMAND dtprotocol_mac_contract eu869-high-duty)
 add_test(NAME production_mac_eu433
          COMMAND dtprotocol_mac_contract eu433)
+add_test(NAME production_mac_eu433_low_power
+         COMMAND dtprotocol_mac_contract sf8 low)
+add_test(NAME production_mac_eu433_explicit_fallback
+         COMMAND dtprotocol_mac_contract eu433 strict-duty)
 add_test(NAME production_mac_sf8
          COMMAND dtprotocol_mac_contract sf8)
 

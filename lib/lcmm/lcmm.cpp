@@ -149,32 +149,80 @@ void LCMM::handleDataACK(LCMMPacketDataReceive *packet, uint16_t size)
   // DTPK performs replay suppression using sender incarnation + packet id.
   pendingReceived.push(PendingReceive{packet, size});
 
-  LCMMPacketResponse *response =
-      (LCMMPacketResponse *)malloc(sizeof(LCMMPacketResponse) + sizeof(uint16_t));
-  if (response == NULL)
+  const uint16_t target = packet->mac.sender;
+  const uint16_t id = packet->id;
+#if defined(HOST_SIM) || DTP_DEFER_LINK_ACK
+  // Only a directed request can create an ACK debt. A duplicate retries
+  // immediately but never consumes a second slot or refreshes the deadline.
+  if (deferLinkAcks && packet->mac.target == MAC::getInstance()->getId() &&
+      target && id)
+  {
+    const uint32_t now = millis();
+    expireAcks(now);
+    uint8_t i = 0;
+    while (i < pendingAckCount &&
+           (pendingAcks[i].target != target || pendingAcks[i].id != id))
+      ++i;
+    const uint8_t result = sendLinkAck(target, id);
+    if (!transientMacFailure(result))
+    {
+      if (i < pendingAckCount) removeAck(i);
+    }
+    else if (i == pendingAckCount && i < ackCapacity)
+      pendingAcks[pendingAckCount++] = PendingAck{target, id, now};
     return;
+  }
+#endif
+  sendLinkAck(target, id);
+}
 
-  response->type = PACKET_TYPE_ACK;
-  response->packetIds[0] = packet->id;
-
-  // A direct link ACK bypasses sendPacketSingle(), so it must explicitly own
-  // LCMM's busy state. Without this, DTPK can start a HELLO while the ACK is in
-  // flight and overwrite the one MAC transmit-done callback.
-  LCMM::sending = true;
-  MAC::getInstance()->setTransmitDone(linkAckTransmitDone);
-  const uint8_t result = MAC::getInstance()->sendData(
-      packet->mac.sender,
-      (unsigned char *)response,
-      sizeof(LCMMPacketResponse) + sizeof(uint16_t),
-      5000);
-  free(response);
-
+uint8_t LCMM::sendLinkAck(uint16_t target, uint16_t id)
+{
+  // sendData copies its input synchronously. Keep the existing wire format.
+  uint8_t response[sizeof(LCMMPacketResponse) + sizeof(id)] = {PACKET_TYPE_ACK};
+  memcpy(response + sizeof(LCMMPacketResponse), &id, sizeof(id));
+  MAC *mac = MAC::getInstance();
+  if (mac->getMode() == SENDING)
+    return MAC_SEND_BUSY; // Never replace an active transmit callback.
+  sending = true;
+  mac->setTransmitDone(linkAckTransmitDone);
+  const uint8_t result = mac->sendData(target, response, sizeof(response), 5000);
   if (result != MAC_SEND_OK)
   {
-    LCMM::sending = false;
-    MAC::getInstance()->setTransmitDone(dummyFunction);
+    sending = false;
+    mac->setTransmitDone(dummyFunction);
   }
+  return result;
 }
+
+#if defined(HOST_SIM) || DTP_DEFER_LINK_ACK
+void LCMM::removeAck(uint8_t index)
+{
+  --pendingAckCount;
+  for (; index < pendingAckCount; ++index)
+    pendingAcks[index] = pendingAcks[index + 1];
+}
+
+void LCMM::expireAcks(uint32_t now)
+{
+  // Leave margin before the normal 3 s link retry. No peer clock required.
+  while (pendingAckCount && now - pendingAcks[0].received >= 2600u)
+    removeAck(0);
+}
+
+void LCMM::serviceAcks()
+{
+  if (!pendingAckCount) return;
+  expireAcks(millis());
+  if (!pendingAckCount || (sending && !waitingForACKSingle) ||
+      MAC::getInstance()->getTransmitWaitMs() ||
+      MAC::getInstance()->getMode() == SENDING)
+    return;
+  const PendingAck ack = pendingAcks[0];
+  if (!transientMacFailure(sendLinkAck(ack.target, ack.id)))
+    removeAck(0);
+}
+#endif
 
 void LCMM::handleACK(LCMMPacketResponseReceive *packet, uint16_t size)
 {
@@ -300,6 +348,13 @@ void LCMM::loop()
 {
   MAC::getInstance()->loop();
   deliverPendingReceived();
+#if defined(HOST_SIM) || DTP_DEFER_LINK_ACK
+  serviceAcks();
+  // Delay timeout callbacks while a link ACK owns the transmitter. The
+  // elapsed time is still charged on the next turn.
+  if (deferLinkAcks && MAC::getInstance()->getMode() == SENDING)
+    return;
+#endif
   this->timeoutHandler();
 }
 

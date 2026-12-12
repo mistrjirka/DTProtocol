@@ -21,6 +21,7 @@ public:
 #ifdef HOST_SIM
     void setRoamingExperiment(uint16_t options) { _roaming = options; }
     void enableRouteDeltas(bool batch = false, uint8_t maintenance = 0);
+    void setTableRequestInterval(uint32_t ms) { _tableRequestInterval = ms; }
     void setRepairExperiment(uint8_t mode) { _repairMode = mode; }
 #endif
     // The callback receives only the DTPK payload. The LCMM/MAC transport
@@ -226,6 +227,8 @@ private:
     }
     static constexpr size_t MAX_HELD = 2;
 #ifdef HOST_SIM
+    uint32_t _tableRequestInterval = 0;
+    uint32_t _lastTableRequest = 0;
     uint16_t _roaming = 0;
 #elif defined(DTP_ROAMING)
     static constexpr uint16_t _roaming = DTP_ROAMING;

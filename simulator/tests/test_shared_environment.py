@@ -30,12 +30,12 @@ def test_scenario_round_trip_preserves_environment_definition():
     assert restored.radio_profile == "eu869-high-duty"
 
 
-def test_named_radio_profiles_do_not_impose_duty_policy_unless_strict():
+def test_named_radio_profiles_distinguish_defaults_from_fallbacks():
     for radio_profile in ("eu868", "eu869-high-duty", "eu433"):
         practical = Scenario.line(1, seed=1, radio_profile=radio_profile).build(
             "python", profile=Profile.intended()
         )
-        assert practical.duty_cycle_percent == 0.0
+        assert practical.duty_cycle_percent == (30.0 if radio_profile == "eu433" else 0.0)
 
     eu868 = Scenario.line(
         1, seed=1, radio_profile="eu868", strict_duty_cycle=True
