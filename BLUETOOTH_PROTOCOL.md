@@ -187,3 +187,22 @@ Old gateways may reject the query. Chat remains available.
 The role survives a phone disconnect. Reboot restores relay mode. Any client
 with gateway write access can change this setting. Use on trusted test devices.
 The switch does not change discovery intervals or the LoRa packet format.
+
+## Wi-Fi hotspot control (ESP32 gateways)
+
+Use a fresh nonzero request ID per operation. All frames fit an ATT MTU of
+23. Type 8 with length 6 and payload 255 queries the current state. Type 9
+returns the same ID and length 20. The payload is the node number (one byte),
+`(result << 1) | active`, the station count and a new 12-byte challenge.
+Results are 0 for success, 1 for invalid or expired authorization, 2 for
+unavailable or failed startup and 3 for a pending message. Read the actual
+state even on failure. Query again after a timeout.
+
+To switch power, write type 8 with length 20, one byte (0 off or 1 on)
+and a 14-byte tag. Use HMAC-SHA256 with the 16 ASCII password bytes as key
+and the ASCII string `Picopod hotspot control v1` (no terminator) as data.
+Use that digest as the key for HMAC-SHA256 over the first six request bytes,
+the one-byte node number and the challenge. Send the first 14 digest bytes.
+Each reply replaces the challenge. It expires after 120 seconds. Query again
+after a local power change or reconnect. Anyone who knows the Wi-Fi password
+can control this hotspot. This mechanism only authenticates power requests.

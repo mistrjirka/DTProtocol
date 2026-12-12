@@ -12,6 +12,13 @@ Use unique gateway node numbers from 1 to 254. Each node N owns
 
 ## Connect over Wi-Fi
 
+1. Select **Scan for gateways** and connect to the nearby Heltec or watch over Bluetooth. Open **Wi-Fi** in the top bar.
+2. For first setup, enable Wi-Fi on the watch and tap **Show password**. On a Heltec, open its USB console at 115200 baud after boot. Send `hotspot on`, then `hotspot key`. Keep the password private.
+3. Tap **Refresh**. Enter the 16-character Wi-Fi password and select **Verify and save control key**. If the hotspot is off, select **Turn hotspot on** instead. Android Keystore stores a derived control key after confirmation. Use **Forget control key** to remove it from this phone.
+4. On subsequent connections use **Turn hotspot on** or **Turn hotspot off**. Reset turns Wi-Fi off. After five minutes without Wi-Fi clients, the gateway shuts down the hotspot once pending messages finish.
+
+### Manual access without the app
+
 1. Enable **Wi-Fi hotspot** on the watch. On the Heltec Wireless Stick Lite V3 hold BOOT for 1.5 s after boot, or send `hotspot on` at 115200 baud with a newline.
 2. Select **Show password** on the watch or send `hotspot key` on the local USB console. Each board generates and stores its own WPA2 password. Keep the console private.
 3. Join `Picopod-N`. Stay connected if the OS warns that this network has no internet.
