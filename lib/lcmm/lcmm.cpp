@@ -151,7 +151,7 @@ void LCMM::handleDataACK(LCMMPacketDataReceive *packet, uint16_t size)
 
   const uint16_t target = packet->mac.sender;
   const uint16_t id = packet->id;
-#if defined(HOST_SIM) || defined(DTP_DEFER_LINK_ACK)
+#if defined(HOST_SIM) || DTP_DEFER_LINK_ACK
   // Only a directed request can create an ACK debt. A duplicate retries
   // immediately but never consumes a second slot or refreshes the deadline.
   if (deferLinkAcks && packet->mac.target == MAC::getInstance()->getId() &&
@@ -195,7 +195,7 @@ uint8_t LCMM::sendLinkAck(uint16_t target, uint16_t id)
   return result;
 }
 
-#if defined(HOST_SIM) || defined(DTP_DEFER_LINK_ACK)
+#if defined(HOST_SIM) || DTP_DEFER_LINK_ACK
 void LCMM::removeAck(uint8_t index)
 {
   --pendingAckCount;
@@ -348,7 +348,7 @@ void LCMM::loop()
 {
   MAC::getInstance()->loop();
   deliverPendingReceived();
-#if defined(HOST_SIM) || defined(DTP_DEFER_LINK_ACK)
+#if defined(HOST_SIM) || DTP_DEFER_LINK_ACK
   serviceAcks();
   // Delay timeout callbacks while a link ACK owns the transmitter. The
   // elapsed time is still charged on the next turn.

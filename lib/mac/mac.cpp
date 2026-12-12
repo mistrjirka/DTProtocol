@@ -52,10 +52,7 @@ MAC::MAC(
       maxConductedPowerDbm(selectedRegion == MACRegion::EU869_HIGH_DUTY
                                ? 20
                                : (selectedRegion == MACRegion::EU868 ? 13 : 10)),
-      // Region selection does not automatically impose duty throttling. The
-      // strict legal fallback limits are available through
-      // setDutyCycleLimitPercent() when an application explicitly wants them.
-      dutyCyclePercent(0),
+      dutyCyclePercent(selectedRegion == MACRegion::EU433 ? EU433_DEFAULT_DUTY_PERCENT : 0),
       cadCarrierSenseEnabled(false),
       id(static_cast<uint16_t>(nodeId)),
       channel(defaultChannel),

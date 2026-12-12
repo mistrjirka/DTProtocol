@@ -17,8 +17,8 @@ RadioProfileName = Literal[
     "eu869-high-duty",
 ]
 
-# These are available for strict compliance experiments. Region selection by
-# itself does not impose throttling on the practical/default simulator path.
+# Explicit fallback profiles are separate from the firmware's pacing default.
+DEFAULT_EU433_DUTY_PERCENT = 30.0
 RADIO_PROFILE_DUTY_PERCENT = {
     "unconstrained": 0.0,
     "eu433": 10.0,
@@ -114,7 +114,8 @@ class Scenario:
         except KeyError as exc:
             raise ValueError(f"unknown radio_profile {self.radio_profile!r}") from exc
 
-        duty_cycle_percent = regional_duty if self.strict_duty_cycle else 0.0
+        default_duty = DEFAULT_EU433_DUTY_PERCENT if self.radio_profile == "eu433" else 0.0
+        duty_cycle_percent = regional_duty if self.strict_duty_cycle else default_duty
         common = {
             "seed": self.seed,
             "radio_contention": self.radio_contention,

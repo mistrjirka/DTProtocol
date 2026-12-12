@@ -9,6 +9,21 @@ protection, optional end-to-end acknowledgement, multipart messages, selective
 fragment repair, and lossless compression when compression actually reduces
 LoRa airtime.
 
+## Radio defaults
+
+EU433 starts with a 30% per-transmitter airtime budget at every configured
+power. Check the rules for the installation and the effective radiated power
+including the antenna. This software default is not a regulatory allowance.
+For example, the Czech [VO-R/10/05.2025-5, table f and f1](https://ctu.gov.cz/sites/default/files/obsah/VO-R10-052025-5.pdf)
+specifies 10% at 10 mW ERP and lists a separate 1 mW ERP category.
+Call `setDutyCycleLimitPercent(10)` before starting the protocol when a 10%
+limit applies. The named `eu433` simulator profile defaults to 30%. Explicit
+strict mode selects 10%. Other regions and unprofiled simulations are unchanged.
+
+Blocked unicast link ACKs queue by default. Compile all units with
+`-DDTP_DEFER_LINK_ACK=0` for immediate-only replies. See the
+[hardware comparison and congestion trade-offs](bench/ACK_DUTY.md).
+
 > **Wire compatibility:** this branch uses DTProtocol v4 (`library.json` version
 > `4.1.0`). v3 and v4 do not interoperate. Upgrade a routing domain together.
 

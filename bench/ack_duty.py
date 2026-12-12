@@ -21,8 +21,7 @@ def trial(args):
                      radio_contention=True, binary=binary) as net:
         def add(i, mobile=False):
             net.add_node(i, mobile_hint=mobile)
-            if mode != 'stock':
-                net.nodes[i].command('DEFER_LINK_ACK 1')
+            net.nodes[i].command('DEFER_LINK_ACK 0' if mode == 'stock' else 'DEFER_LINK_ACK 1')
             if interval:
                 net.nodes[i].command(f'TABLE_REQUEST_INTERVAL {interval * 1000}')
             if mode == 'batch':

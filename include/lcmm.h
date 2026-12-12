@@ -1,5 +1,10 @@
 #ifndef LCMM_LAYER_H
 #define LCMM_LAYER_H
+
+// A global build flag of -DDTP_DEFER_LINK_ACK=0 restores immediate-only ACKs.
+#ifndef DTP_DEFER_LINK_ACK
+#define DTP_DEFER_LINK_ACK 1
+#endif
 #include <cstdint>
 #include "generalsettings.h"
 #include "mac.h"
@@ -121,7 +126,7 @@ private:
   static std::queue<PendingReceive> pendingReceived;
   static void linkAckTransmitDone();
   static uint8_t sendLinkAck(uint16_t target, uint16_t id);
-#if defined(HOST_SIM) || defined(DTP_DEFER_LINK_ACK)
+#if defined(HOST_SIM) || DTP_DEFER_LINK_ACK
   struct PendingAck {
     uint16_t target, id;
     uint32_t received;
@@ -130,7 +135,7 @@ private:
   PendingAck pendingAcks[ackCapacity];
   uint8_t pendingAckCount = 0;
 #ifdef HOST_SIM
-  bool deferLinkAcks = false;
+  bool deferLinkAcks = DTP_DEFER_LINK_ACK != 0;
 #else
   static constexpr bool deferLinkAcks = true;
 #endif

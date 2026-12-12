@@ -113,9 +113,10 @@ public:
   uint8_t getNumberOfChannels();
   MACRegion getRegion() const { return region; }
 
-  // Region selection configures frequencies/power only. Regulatory duty-cycle
-  // throttling is intentionally opt-in because the strict fallback limits make
-  // this reliable multi-hop protocol impractically slow. 0 disables it.
+  // Application pacing, independent of conducted output. Check ERP and local
+  // conditions before transmitting. The explicit regional fallback below
+  // remains available, and setDutyCycleLimitPercent(0) disables pacing.
+  static constexpr uint8_t EU433_DEFAULT_DUTY_PERCENT = 30;
   uint8_t getDutyCycleLimitPercent() const { return dutyCyclePercent; }
   uint8_t getFallbackDutyCyclePercent() const { return dutyCyclePercent; }
   uint8_t recommendedRegionalDutyCyclePercent() const

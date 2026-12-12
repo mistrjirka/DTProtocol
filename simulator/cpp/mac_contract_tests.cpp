@@ -44,6 +44,8 @@ int main(int argc, char **argv) {
         recommended_duty = 10;
     }
 
+    const bool low = argc > 2 && std::strcmp(argv[2], "low") == 0;
+    if (low) expected_power = -5;
     const bool strict_duty = argc > 2 && std::strcmp(argv[2], "strict-duty") == 0;
 
     MAC::initialize(
@@ -54,7 +56,7 @@ int main(int argc, char **argv) {
         spreading_factor,
         125.0f,
         15,
-        22,
+        low ? -5 : 22,
         7);
 
     MAC *mac = MAC::getInstance();
@@ -64,13 +66,11 @@ int main(int argc, char **argv) {
     assert(mac->getNumberOfChannels() == expected_channels);
     assert(mac->recommendedRegionalDutyCyclePercent() == recommended_duty);
 
-    // Region selection is practical by default: it configures frequency/power
-    // but does not automatically impose the extremely restrictive fallback
-    // duty limits. Strict throttling is an explicit policy choice.
-    assert(mac->getDutyCycleLimitPercent() == 0);
+    const int initialDuty = region == MACRegion::EU433 ? 30 : 0;
+    assert(mac->getDutyCycleLimitPercent() == initialDuty);
     if (strict_duty)
         mac->setDutyCycleLimitPercent(recommended_duty);
-    assert(mac->getDutyCycleLimitPercent() == (strict_duty ? recommended_duty : 0));
+    assert(mac->getDutyCycleLimitPercent() == (strict_duty ? recommended_duty : initialDuty));
 
     assert(closeEnough(radio.frequency, expected_frequency));
     assert(closeEnough(radio.bandwidth, 125.0f));
@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
     assert(mac->getMode() == RECEIVING);
 
     const uint32_t wait = mac->getTransmitWaitMs();
-    if (strict_duty) {
+    if (strict_duty || initialDuty) {
         assert(wait > 0);
         assert(mac->sendData(7, const_cast<unsigned char *>(payload), sizeof(payload), 100) == MAC_SEND_DUTY_CYCLE);
         delay(wait);

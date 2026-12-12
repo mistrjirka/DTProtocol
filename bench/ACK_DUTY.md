@@ -1,6 +1,6 @@
 # Link ACKs and airtime limits · 12 December 2026
 
-A receiver sometimes hears a packet while it must still wait before transmitting. Dropping its link acknowledgment (ACK) can cost the sender a full retry and stall unrelated traffic. Build with `-DDTP_DEFER_LINK_ACK` to retain up to four blocked unicast ACKs for less than 2.6 seconds. Omit the flag for the existing retry policy. Keep the same setting across all translation units of a build. Old and new peers use the same packets.
+A receiver sometimes hears a packet while it must still wait before transmitting. Dropping its link acknowledgment (ACK) can cost the sender a full retry and stall unrelated traffic. The default now retains up to four blocked unicast ACKs for less than 2.6 seconds. Build with `-DDTP_DEFER_LINK_ACK=0` for the older retry policy. Keep the same setting across all translation units of a build. Old and new peers use the same packets.
 
 Each entry holds only a peer, a link ID and a local timestamp. A duplicate may be answered immediately. It cannot extend the retention time or take two slots. An excess or expired entry falls back to sender retries. Only temporary MAC denials qualify. The receiver still delivers the data and the destination still has to send its own confirmation when requested. A peer reboot that reuses a link ID inside this window remains ambiguous on the existing wire format.
 
@@ -15,7 +15,7 @@ Both nodes used the existing 10% limit throughout. Each run started with both se
 
 Order was original, queued, queued, original. [Recorded round trips](ack/heltec.jsonl) are seconds. A null means no reply before the observation ended. The common 20 s window is the fairest comparison. Missing replies might have arrived later. Two runs per profile on one bench cannot predict a field delivery rate. Concurrent traffic from nearby peers was uncontrolled.
 
-Both builds used Picopod Heltec `826e3cbc` and gateway DTP `c3aef53`. The candidate used this revision's `include/lcmm.h` and `lib/lcmm/lcmm.cpp` with the flag enabled. Both original application images were verified before flashing and restored after testing. No change to a board's radio limit or IP settings is required.
+Both builds used Picopod Heltec `826e3cbc` and gateway DTP `c3aef53`. The candidate used revision `69ebc71` of `include/lcmm.h` and `lib/lcmm/lcmm.cpp` with the flag enabled. Both original application images were verified before flashing and restored after testing. No change to a board's radio limit or IP settings is required.
 
 ## Simulated radio limits
 
@@ -49,7 +49,7 @@ At 20% the queued profile reached 23.8% at 30 s while queuing with batches reach
 
 ## Dense networks and mobility
 
-Sixteen mutually audible stations ran for three minutes before ten different senders attempted one confirmed 32-byte message each to node 1, spaced 20 s apart. Count every attempt, including rejected sends. Five seeds per setting. With all stations relaying at 20%, the original profile received 43/50 by the end, compared with 31/50 for queued ACKs. Only 2/50 arrived within 30 seconds in either case. This regression is why the firmware flag remains opt-in.
+Sixteen mutually audible stations ran for three minutes before ten different senders attempted one confirmed 32-byte message each to node 1, spaced 20 s apart. Count every attempt, including rejected sends. Five seeds per setting. With all stations relaying at 20%, the original profile received 43/50 by the end, compared with 31/50 for queued ACKs. Only 2/50 arrived within 30 seconds in either case. For dense installations this regression is a reason to compare the immediate-only build before deployment.
 
 A [simulator-only scheduling experiment](ack/paced.jsonl) kept requests in order but waited 30 s between table request submissions when at least six neighbors were known. The earlier exploratory cap discarded excess requests until another trigger. These policies have different costs. With four relays, waiting peers can still face minutes of delay. No pacing policy was installed on the boards.
 

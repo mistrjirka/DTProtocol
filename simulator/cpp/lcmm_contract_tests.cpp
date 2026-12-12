@@ -312,6 +312,16 @@ int main(int argc, char **argv) {
             assert(lcmm->isSending());
             hostsim::phy_done(frame.token);
         };
+        // Default queues transient denials without an explicit opt-in.
+        hostsim::set_next_send_result(MAC_SEND_DUTY_CYCLE, 10);
+        inbound(2, 1);
+        lcmm->loop();
+        assert(!hostsim::pop_tx(frame));
+        hostsim::set_time_ms(10);
+        lcmm->loop();
+        expectAck(2, 1);
+        hostsim::reset(1, 123);
+        lcmm->setDeferredLinkAcks(false);
         // Disabled profile preserves the historical retry-only behavior.
         const int initial = deliveries;
         hostsim::set_next_send_result(MAC_SEND_DUTY_CYCLE, 10);
