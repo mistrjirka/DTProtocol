@@ -11,7 +11,7 @@ root = Path(__file__).parent / "roaming"
 
 def compare(trace, forecast, options, details=False):
     actual = measure(trace)
-    assert set(actual["stops"]) == {1, 2, 4, 6}
+    assert set(actual["stops"]) == ({1, 2, 4, 6} if "weak-uplink" in actual["samples"] else {1, 4, 6})
     print("Pending at stop", actual["outstanding"], "TX without DONE", actual["unfinished"])
     obs = actual["samples"]
     rows = [r for r in read(forecast) if r["options"] == options]

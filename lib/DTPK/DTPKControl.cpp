@@ -145,7 +145,12 @@ void DTPK::scheduleSingleRetries()
         // found a repair path; do not wait for the ordinary E2E retry timer.
         const bool routeChanged =
             waiting.lastRouter != 0 && route.router != waiting.lastRouter;
-        if (!routeChanged &&
+        // A successful alternate hop can clear failedRouter while the
+        // table still prefers the old hop. Let the in-flight DATA return
+        // an acknowledgment before immediately bouncing to that old path.
+        const bool accepted = (_roaming & RESPECT_ACCEPTED_HOP) &&
+            !waiting.routeRepairNeeded && waiting.failedRouter == 0;
+        if ((!routeChanged || accepted) &&
             static_cast<int32_t>(_currentTime - waiting.nextRetryAt) < 0)
             continue;
 

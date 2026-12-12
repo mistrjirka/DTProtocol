@@ -25,11 +25,15 @@ bool acceptBench(uint16_t sender, uint16_t n, int rssi, float snr) {
   Serial.printf("RX %u %u %d %.2f %d\n", sender, n, rssi, snr, ok);
   return ok;
 }
-bool chargeBench(uint16_t target, uint16_t n) {
+#ifndef BENCH_REV
+#define BENCH_REV 0
+#endif
+bool chargeBench(uint16_t target, uint16_t n, uint8_t kind = 0) {
   uint32_t ms = (rf.getTimeOnAir(n) + 999) / 1000 + 5;
   if (used + ms > 110000)
     return false;
   used += ms;
+  Serial.printf("KIND %u\n", kind);
   Serial.printf("TX %u %u %lu %lu\n", target, n, (unsigned long)used,
                 (unsigned long)micros());
   return true;
@@ -84,6 +88,7 @@ void setup() {
 void cmd() {
   int a = 0, b = 0, c = 0;
   if (!strcmp(line, "?")) {
+    Serial.printf("REV %d\n", BENCH_REV);
     Serial.printf("STATUS %d %d %d %lu %lu\n", initCode, mesh, mask,
                   (unsigned long)used, (unsigned long)millis());
     return;
@@ -138,6 +143,11 @@ void cmd() {
   }
   if (!lease)
     return;
+  if (sscanf(line, "role %d", &a) == 1 && (a == 0 || a == 1)) {
+    DTPK::getInstance()->setMobileEndpoint(a != 0);
+    Serial.printf("ROLE %d\n", DTPK::getInstance()->isMobileEndpoint());
+    return;
+  }
   if (sscanf(line, "mask %d", &a) == 1) {
     mask = a;
     Serial.printf("MASK %d\n", mask);

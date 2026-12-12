@@ -112,6 +112,8 @@ def bridge():
 def run():
     # Physical-link probes, one at a time, before any DTP traffic.
     for i in (1, 2, 4, 2, 6, 2):
+        if i not in ports:
+            continue
         write(i, f"probe {i} 32 0")
         read(1.25)
     wait(15)
@@ -129,6 +131,8 @@ def run():
     mask(b)
     send(95, 6, 1, "instant")
     send(175, 1, 6, "return-path")
+    if args.duration == 235:
+        return wait(235)
     send(245, 6, 1, "settled")
     wait(275)
     mask(both)
@@ -138,6 +142,8 @@ def run():
     send(325, 6, 4, "after-overlap")
     wait(365)
     mask([(1, 4)])
+    if args.duration == 394:
+        return wait(394)
     send(410, 1, 4, "fixed-isolation")
     wait(515)
     mask(a)
@@ -188,7 +194,10 @@ if __name__ == "__main__":
     parser.add_argument("--three", action="store_true")
     parser.add_argument("--bridge", action="store_true")
     parser.add_argument("--tcp", action="store_true", help="allow tcp.py to use the final two-hop line")
+    parser.add_argument("--duration", type=int, choices=[235, 394, 855], default=855)
     args = parser.parse_args()
+    if args.duration != 855 and (args.tcp or args.bridge or not args.three):
+        parser.error("short runs use --three without bridge or TCP")
     if args.bridge and args.tcp:
         parser.error("--tcp uses the original schedule")
     if args.three and args.bridge:

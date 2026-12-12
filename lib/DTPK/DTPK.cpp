@@ -848,6 +848,7 @@ void DTPK::sendingDeamon()
         return;
 
     DTPKPacketRequest &request = _packetRequests[selected];
+    bool repeatingFailedHop = false;
     if (request.packet->type == DATA_SINGLE ||
         request.packet->type == DATA_FRAGMENT ||
         request.packet->type == FRAGMENT_QUERY)
@@ -887,6 +888,7 @@ void DTPK::sendingDeamon()
         if (haveFresh)
         {
             request.target = fresh.router;
+            repeatingFailedHop = waiting && waiting->failedRouter == request.target;
             // Re-routing changes only the next hop. hopLimit records hops
             // already travelled from the packet's original source.
         }
@@ -898,7 +900,8 @@ void DTPK::sendingDeamon()
     const int32_t remaining = request.timeout - static_cast<int32_t>(age);
     const bool mobileSingle = (_roaming & SHORT_MOBILE_RETRY) &&
         (_mobileEndpoint || _mobileHint) && request.packet->type == DATA_SINGLE &&
-        request.dtpkAck && !MAC::getInstance()->getFallbackDutyCyclePercent();
+        (request.dtpkAck || ((_roaming & SHORT_FAILED_RETRY) && repeatingFailedHop)) &&
+        !MAC::getInstance()->getFallbackDutyCyclePercent();
     // A one-way link can keep requesting the same table indefinitely.
     // Yield to queued user traffic between the periodic repair opportunities.
     const bool mobileRepair = (_roaming & SHORT_MOBILE_REPAIR) &&

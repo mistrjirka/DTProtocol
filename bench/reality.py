@@ -57,7 +57,7 @@ class BenchReplay(JoinNetwork):
 
 
 def trial(job):
-    binary, seed, mode, options, three, duration, bridge = job
+    binary, seed, mode, options, three, duration, bridge, move = job
     with BenchReplay(mode, seed, binary) as net:
         p = Probes(net)
 
@@ -123,19 +123,20 @@ def trial(job):
             net.nodes[6].command("MOBILE_ENDPOINT 1")
             sample(40, 6, 1, "direct")
             sample(60, 4, 6, "two-hop")
-            at(95)
+            at(move)
             net.masks(b)
-            sample(95, 6, 1, "instant")
+            sample(move, 6, 1, "instant")
             sample(175, 1, 6, "return-path")
-            sample(245, 6, 1, "settled")
-            at(275)
-            net.masks(a + [(4, 6)])
-            sample(275, 6, 1, "overlap")
-            at(305)
-            net.masks(a)
-            sample(325, 6, 4, "after-overlap")
-            at(365)
-            net.masks([(1, 4)])
+            if duration >= 394:
+                sample(245, 6, 1, "settled")
+                at(275)
+                net.masks(a + [(4, 6)])
+                sample(275, 6, 1, "overlap")
+                at(305)
+                net.masks(a)
+                sample(325, 6, 4, "after-overlap")
+                at(365)
+                net.masks([(1, 4)])
             if duration == 855:
                 sample(410, 1, 4, "fixed-isolation")
                 at(515)
@@ -161,7 +162,7 @@ def trial(job):
                 for field in ("rx", "ack", "fail"):
                     if field in record:
                         record[field] += delay
-        return dict(mode=mode, bridge=bridge, seed=seed, options=options, three=three, duration=duration,
+        return dict(mode=mode, bridge=bridge, move=move, seed=seed, options=options, three=three, duration=duration,
                     samples=p.records, tx_s=round(sum(net.airtime_by_type.values())/1000, 3),
                     frames=dict(net.frames_by_type), suppressed=net.suppressed)
 
@@ -173,14 +174,17 @@ if __name__ == "__main__":
     parser.add_argument("--seeds", nargs="+", type=int, default=list(range(41, 49)))
     parser.add_argument("--options", type=int, nargs="+", default=[0])
     parser.add_argument("--three", action="store_true")
-    parser.add_argument("--duration", type=int, choices=[394, 855], default=855)
+    parser.add_argument("--duration", type=int, choices=[235, 394, 855], default=855)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--bridge", action="store_true")
+    parser.add_argument("--move", nargs="+", type=int, choices=range(80, 115), default=[95])
     args = parser.parse_args()
+    if args.bridge and args.move != [95]:
+        parser.error("--move applies to the original schedule")
     if args.bridge and (args.three or args.duration != 855):
         parser.error("--bridge requires a complete four-board run")
-    jobs = [(args.binary, seed, mode, opt, args.three, args.duration, args.bridge)
-            for seed in args.seeds for opt in args.options for mode in args.modes]
+    jobs = [(args.binary, seed, mode, opt, args.three, args.duration, args.bridge, move)
+            for move in args.move for seed in args.seeds for opt in args.options for mode in args.modes]
     with concurrent.futures.ProcessPoolExecutor(args.workers) as pool:
         for row in pool.map(trial, jobs):
             print(json.dumps(row), flush=True)

@@ -214,6 +214,8 @@ private:
     static constexpr uint16_t PACE_REPAIRS = 256;
     static constexpr uint16_t SLOW_REPAIRS = 512;
     static constexpr uint16_t DEMAND_REPAIR = 1024;
+    static constexpr uint16_t SHORT_FAILED_RETRY = 2048;
+    static constexpr uint16_t RESPECT_ACCEPTED_HOP = 4096;
     uint16_t _repairCursor = 0;
     uint32_t _repairSentAt = 0;
     static bool awaitsRoute(uint8_t kind)
