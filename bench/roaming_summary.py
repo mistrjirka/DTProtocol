@@ -84,6 +84,6 @@ if __name__ == "__main__":
     for name in ("recovery-final", "recovery-accepted"):
         recovery(root / f"{name}.jsonl")
     service([root / f"{name}.jsonl" for name in
-             ("mobile-final", "mobile-ablation", "accepted-service", "accepted-static", "repeat")])
+             ("mobile-final", "mobile-ablation", "accepted-service", "accepted-static", "repeat", "fallback-service")])
     service([root / "peer-final.jsonl", root / "accepted-peer.jsonl"])
     scale()

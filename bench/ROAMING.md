@@ -156,6 +156,14 @@ The first version of option 2048 missed these cases. The scheduler had already s
 In the same 105 simulations, 92 cases still sent twice to the old relay. The remaining 13 sent four times instead of seven. The 95th percentile of the first confirmation fell from 32.00 to 19.31 seconds using the nearest-rank definition. All 735 scheduled messages across the sweep still confirmed within 60 seconds. These runs are short and do not include the damaged station. Reduced retry persistence can hurt a noisy route that remains usable. No setting was enabled by default.
 
 The 45 active, immediate and background-control insertion tests with 5503 matched 1407 on readiness, first-message times, background completions, final route audit and airtime. This comparison includes failures to warm up. It does not test churn with 128 moving nodes.
+## Short radio follow-ups
+
+Only the two Heltecs and the watch took part in the final switch tests. The RP2040 stayed stopped on build 15. The switch was scheduled at 95 seconds in both runs. Run 16 uses 5503, and run 17 uses 7551 with the corrected fallback check. The four-board results and all Linux TCP measurements above were made before these short trials. They should not be attributed to the later builds.
+
+Run 16 confirmed all seven sends. Its switch took 29.28 s and the reverse message took 21.89 s. The carrier model predicted 12.63 and 33.27 s. Its mean absolute deadline error of 4.21 s was worse than the legacy model's 3.05 s on this particular schedule. The model more accurately predicts ordinary data transfers than the exact moment of route recovery.
+
+The corrected fallback (7551) got 248/330 distant-move confirmations within 30 s versus 222 for the control. Total confirmations were 271 vs 273. Delivery was 297 vs 292 and mean TX seconds fell to 1,828 from 2,182. For local moves the corresponding figures were 242 vs 232 timely confirmations, 274 vs 260 total confirmations, 297 vs 287 deliveries and 1,658 vs 1,996 TX seconds. These are follow-up results on the same six seeds used to diagnose the issue. The peer-to-peer, hour-long and large insertion tests have not been repeated with 7551.
+
 ## Reproduction
 
 Run from the repository root with the simulator dependencies installed. Use two binaries because the service experiments enable route updates after warmup, while the failure and insertion experiments use batches from boot. The binary built for the physical radios also sets the roaming options at compile time. The simulator sends them to the same C++ logic through its host control command.
@@ -174,9 +182,12 @@ python3 formal/check.py --timeout 550 --output /tmp/roaming-tla.json
 python3 bench/roaming_summary.py
 python3 bench/reality_report.py 15 1407 final-predict.jsonl --details
 python3 bench/reality.py --binary "$DTP_CPP_NODE" --options 1407
+python3 bench/reality.py --binary "$DTP_CPP_NODE" --options 5503 --duration 394 --three
+python3 bench/reality.py --binary "$DTP_CPP_NODE" --options 7551 --duration 157 --three
 python3 bench/reality.py --binary "$DTP_CPP_NODE" --options 0 55 --bridge
-python3 bench/reality.py --binary "$DTP_CPP_NODE" --duration 394 --move {80..114} --seeds 41 42 43 --options 1407 5503 --modes usb
+python3 bench/reality.py --binary "$DTP_CPP_NODE" --duration 394 --move {80..114} --seeds 41 42 43 --options 1407 5503 7551 --modes usb
 python3 bench/mobile_service.py --binary "$DTP_CPP_NODE" --layouts static local large --endpoint --batch --maintenance 3 --roaming 0 1407 5503 --seeds {106..111}
+python3 bench/mobile_service.py --binary "$DTP_CPP_NODE" --layouts local large --endpoint --batch --maintenance 3 --roaming 7551 --seeds {106..111}
 python3 bench/mobile_service.py --binary "$DTP_CPP_NODE" --layouts large --peer --endpoint --batch --maintenance 3 --roaming 0 1407 5503 --seeds {106..111}
 python3 bench/batch_recovery.py --binary "$boot" --roaming 0 383 1407 5503 --seeds {100..108}
 python3 bench/batch_recovery.py --binary "$boot" --cases detour --limit 3600 --roaming 0 1407 --seeds {100..108}
@@ -187,6 +198,6 @@ for opt in 0 1407; do
 done
 ```
 
-Hardware uses [the bench projects](README.md) generated with `python3 bench/prepare.py heltec watch rp2040`. Provide the correct board aliases and add the corresponding `-DBENCH_REV=N`, `-DDTP_BATCH_ROUTES` and `-DDTP_ROAMING=options` flags. The programmed revision must match the console argument. Boot each board with the USB console available. Runs 11/12 use `python3 roaming_rf.py N`, runs 13/14 add `--bridge`. For run 15, capture line-buffered standard output to a fresh `v15/trace.log`, use `--tcp` and run `bash roaming_tcp.sh 15` on the same host with that working directory. The TCP test needs Linux user and network namespaces and a TUN device. The harness limits the traffic to the two synthetic endpoints. The three healthy radios use the original masks during the TCP phase, so 1 and 4 are direct and 4 and 6 communicate through 1. Physical settings, board identities, local operating constraints and suitability of each antenna need to be checked on any other installation. No original flash dumps are in the repository.
+Hardware uses [the bench projects](README.md) generated with `python3 bench/prepare.py heltec watch rp2040`. Provide the correct board aliases and add the corresponding `-DBENCH_REV=N`, `-DDTP_BATCH_ROUTES` and `-DDTP_ROAMING=options` flags. The programmed revision must match the console argument. Boot each board with the USB console available. Runs 11/12 use `python3 roaming_rf.py N`, runs 13/14 add `--bridge`. For runs 16 and 17 add `--three --duration 394` or `--three --duration 157`, respectively. For run 15, capture line-buffered standard output to a fresh `v15/trace.log`, use `--tcp` and run `bash roaming_tcp.sh 15` on the same host with that working directory. The TCP test needs Linux user and network namespaces and a TUN device. The harness limits the traffic to the two synthetic endpoints. The three healthy radios use the original masks during the TCP phase, so 1 and 4 are direct and 4 and 6 communicate through 1. Physical settings, board identities, local operating constraints and suitability of each antenna need to be checked on any other installation. No original flash dumps are in the repository.
 
 [Raw records](roaming/) include exploratory sweeps. The primary results use `mobile-final`, `peer-final`, `insert-*`, `cold-*`, `recovery-final` and `recovery-long*`. `validation` predates cancellation of expired link retries. The earlier `scale-*` runs enabled updates only after warmup. Their readiness figures cannot establish startup behavior with batching enabled. Each raw hardware log is named for its bench revision. `predict` contains the initial paired handoff forecasts, `bridge` and `usb` contain the role-change forecasts, and `final-predict` contains the forecast for trial 15.
