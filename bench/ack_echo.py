@@ -8,7 +8,7 @@ import random
 from timed_cpp_backend import TimedSharedCppNetwork
 
 
-def trial(args):
+def trial(args, beacon=None):
     binary, workload, duty, queue, hops, loss, seed, sf = args
     row = dict(sf=sf, workload=workload, duty=duty, queue=queue, hops=hops, loss=loss, seed=seed)
     with TimedSharedCppNetwork(binary=binary, seed=seed, sf=sf, bandwidth_hz=125000,
@@ -25,6 +25,13 @@ def trial(args):
         net.run(start)
         if 4 not in net.routes(6) or 6 not in net.routes(4):
             return dict(row, status='no route')
+        if beacon is not None:
+            guard, cap, bursts = beacon
+            row.update(guard_ms=guard, cap_ms=cap, bursts=bursts)
+            for node in net.nodes.values():
+                node.command(f'BEACON_GUARD {guard} {cap} {int(bursts)}')
+            collisions = net.medium_metrics.collision_drops
+            deferrals = net.rf_metrics.regulatory_deferrals
         before = net.rf_metrics.regulatory_airtime_ms
         if workload == 'echo':
             # 5-byte tag + IPv4 + ICMP + 16 data bytes. The harness answers
@@ -59,6 +66,9 @@ def trial(args):
         net.run(start + 120000)
         arrivals = [fields[3] for event, fields in net.nodes[6].events if event == 'APP_RX']
         assert len(set(arrivals)) == len(arrivals)
+        if beacon is not None:
+            row.update(collisions=net.medium_metrics.collision_drops - collisions,
+                       deferrals=net.rf_metrics.regulatory_deferrals - deferrals)
         return dict(row, status='ok', sent=acks, received=len(arrivals),
                     bytes=sum(sizes[key] for key in arrivals),
                     air_ms=net.rf_metrics.regulatory_airtime_ms - before)

@@ -370,6 +370,21 @@ int main() {
                 in >> interval;
                 DTPK::getInstance()->setTableRequestInterval(interval);
                 done();
+            } else if (command == "BEACON_GUARD") {
+                uint32_t guard = 0, cap = 0;
+                bool bursts = false;
+                in >> guard >> cap >> bursts;
+                DTPK::getInstance()->setBeaconGuard(guard, cap, bursts);
+                done();
+            } else if (command == "FRESH_TIES") {
+                DTPK::getInstance()->preferFreshTies(true);
+                done();
+            } else if (command == "CHECK_ATTACHMENT") {
+                DTPK::getInstance()->checkAttachment();
+                done();
+            } else if (command == "SIGNAL_HANDOFF") {
+                DTPK::getInstance()->signalHandoff();
+                done();
             } else if (command == "DEFER_LINK_ACK") {
                 int enabled = 0;
                 in >> enabled;

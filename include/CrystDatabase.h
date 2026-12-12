@@ -19,6 +19,9 @@ class CrystDatabase
 {
 public:
     explicit CrystDatabase(uint16_t id);
+#ifdef HOST_SIM
+    void preferFreshTies(bool enable) { preferFresh = enable; }
+#endif
 
     RoutingRecord *getRouting(uint16_t id);
     const RoutingRecord *getRouting(uint16_t id) const;
@@ -69,6 +72,9 @@ public:
     std::vector<CrystSequenceRequest> takeSequenceRequests();
 
 private:
+#ifdef HOST_SIM
+    bool preferFresh = false;
+#endif
     struct Candidate
     {
         uint16_t destination;

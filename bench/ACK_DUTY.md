@@ -1,5 +1,7 @@
 # Link ACKs and airtime limits · 12 December 2026
 
+The simulated capacity numbers below predate the [RF deadline correction](ISLANDS.md). The hardware results are unchanged.
+
 A receiver sometimes hears a packet while it must still wait before transmitting. Dropping its link acknowledgment (ACK) can cost the sender a full retry and stall unrelated traffic. The default now retains up to four blocked unicast ACKs for less than 2.6 seconds. Build with `-DDTP_DEFER_LINK_ACK=0` for the older retry policy. Keep the same setting across all translation units of a build. Old and new peers use the same packets.
 
 Each entry holds only a peer, a link ID and a local timestamp. A duplicate may be answered immediately. It cannot extend the retention time or take two slots. An excess or expired entry falls back to sender retries. Only temporary MAC denials qualify. The receiver still delivers the data and the destination still has to send its own confirmation when requested. A peer reboot that reuses a link ID inside this window remains ambiguous on the existing wire format.

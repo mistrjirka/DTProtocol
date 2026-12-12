@@ -498,10 +498,46 @@ void DTPK::markRoutingChanged(const char *reason)
     processSequenceRequests();
 }
 
+#ifdef HOST_SIM
+void DTPK::checkAttachment()
+{
+    if (!_mobileEndpoint || !_mobileHint) return;
+    if (attachment)
+    {
+        const auto old = _lastHeard.find(attachment);
+        if (old != _lastHeard.end() && uint32_t(_currentTime - old->second.heardAt) < 15000u)
+            return;
+        if (switches && uint32_t(_currentTime - lastSwitch) < 60000u) return;
+    }
+    uint16_t best = 0;
+    uint32_t bestAge = 8001;
+    for (const auto &entry : _lastHeard)
+    {
+        const uint32_t age = _currentTime - entry.second.heardAt;
+        if (age < bestAge || (age == bestAge && entry.first < best))
+        {
+            best = entry.first;
+            bestAge = age;
+        }
+    }
+    if (!best || best == attachment) return;
+    if (attachment)
+    {
+        ++switches;
+        lastSwitch = _currentTime;
+        signalHandoff();
+    }
+    attachment = best;
+}
+#endif
+
 void DTPK::noteHeard(uint16_t neighbor)
 {
     if (neighbor == 0 || neighbor == MAC::getInstance()->getId())
         return;
+#ifdef HOST_SIM
+    _lastActivity = _currentTime;
+#endif
     _lastHeard[neighbor] = {_currentTime, 0};
     _lastLivenessProbe.erase(neighbor);
 }
@@ -805,6 +841,13 @@ void DTPK::sendingDeamon()
                 (generic->flags & DTPK_FLAG_DEBUG_ECHO) != 0;
         }
 #ifdef HOST_SIM
+        // Leave the replaceable HELLO queued during a burst. Zero cap with
+        // a nonzero guard mutes HELLOs for the diagnostic control only.
+        if (type == HELLO && _beaconGuard &&
+            (!_burstOnly || (_burstAt && uint32_t(_currentTime - _burstAt) < BURST_MS)) &&
+            (!_beaconCap || (uint32_t(_currentTime - _lastActivity) < _beaconGuard &&
+                             uint32_t(_currentTime - _lastBeacon) < _beaconCap)))
+            continue;
         // Dense-network experiment. Keep queued peers in order and allow
         // unrelated work through during the quiet interval.
         if (type == CRYST_REQ && _tableRequestInterval && _lastHeard.size() >= 6 &&
@@ -1012,6 +1055,18 @@ void DTPK::sendingDeamon()
     }
 
 #ifdef HOST_SIM
+    if (request.packet->type == HELLO)
+        _lastBeacon = _currentTime;
+    else if (request.packet->type == DATA_SINGLE || request.packet->type == ACK)
+    {
+        _lastActivity = _currentTime;
+        // A single forwarded message includes both DATA and ACK. Require
+        // repeated transmissions of the same kind before delaying discovery.
+        auto &previous = request.packet->type == DATA_SINGLE ? _dataAt : _ackAt;
+        if (previous && uint32_t(_currentTime - previous) < BURST_MS)
+            _burstAt = _currentTime;
+        previous = _currentTime;
+    }
     if (_tableRequestInterval && request.packet->type == CRYST_REQ && _lastHeard.size() >= 6)
         _lastTableRequest = _currentTime;
 #endif

@@ -1,5 +1,7 @@
 # DTProtocol on four 433 MHz boards
 
+[Airtime, hidden terminals and moving nodes](ISLANDS.md) covers corrected simulator timing, beacon controls and spreading factors.
+
 [Deferred link ACKs and radio duty limits](ACK_DUTY.md) compares two Heltecs with simulated links, dense groups and 64-node trees.
 
 [Batched routes and quieter relays](BATCHES.md) compares the new opt-in firmware with the earlier mobile experiment.

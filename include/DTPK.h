@@ -19,6 +19,18 @@ class DTPK
 {
 public:
 #ifdef HOST_SIM
+    void preferFreshTies(bool enabled) { _crystDatabase.preferFreshTies(enabled); }
+    // Both the detector and external signal are confined to the simulator.
+    void checkAttachment();
+    void setBeaconGuard(uint32_t guard, uint32_t cap, bool bursts) {
+        _burstOnly = bursts;
+        _beaconGuard = guard;
+        _beaconCap = cap;
+    }
+    void signalHandoff() {
+        requestOriginSequenceAdvance(_originSequence == UINT16_MAX ? 1u :
+                                     static_cast<uint16_t>(_originSequence + 1u));
+    }
     void setRoamingExperiment(uint16_t options) { _roaming = options; }
     void enableRouteDeltas(bool batch = false, uint8_t maintenance = 0);
     void setTableRequestInterval(uint32_t ms) { _tableRequestInterval = ms; }
@@ -225,6 +237,14 @@ private:
     }
     static constexpr size_t MAX_HELD = 2;
 #ifdef HOST_SIM
+    uint16_t attachment = 0;
+    uint32_t lastSwitch = 0;
+    unsigned switches = 0;
+    uint32_t _beaconGuard = 0, _beaconCap = 0;
+    uint32_t _lastActivity = 0, _lastBeacon = 0;
+    bool _burstOnly = false;
+    uint32_t _dataAt = 0, _ackAt = 0, _burstAt = 0;
+    static constexpr uint32_t BURST_MS = 6000;
     uint32_t _tableRequestInterval = 0;
     uint32_t _lastTableRequest = 0;
     uint16_t _roaming = 0;
