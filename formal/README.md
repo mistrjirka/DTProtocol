@@ -144,3 +144,14 @@ check separately from C++ tests and sanitizers.
 - [Lamport: high-level view of TLA+](https://lamport.azurewebsites.net/tla/high-level-view.html)
 - [Official TLC command-line documentation](https://github.com/tlaplus/tlaplus/blob/master/USE.md)
 - [Pinned TLA+ tools release](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4)
+
+## Deferred link acknowledgments
+
+`DeferredAck.tla` checks a two-slot FIFO against an independently aged set of
+(peer, ID) pairs. The clock wraps every four ticks and entries expire after
+two ticks. The model explores duplicate denials, successful repeats, permanent
+errors, draining and expiry. The negative control collapses two peers with the
+same ID and must violate `QueueMatches`. This model assumes clock ticks and
+service opportunities. It does not model radio progress, packet loss, MCU
+callbacks, ID reuse across restarts or end-to-end delivery. The host contracts
+exercise the four-slot C++ implementation and its unsigned millisecond clock.

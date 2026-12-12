@@ -17,6 +17,8 @@ JAR_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 LOOP = "Invariant NoRoutingLoop is violated"
 WRONG_TABLE = "Invariant SnapshotEquivalent is violated"
 CASES = (
+    ("DeferredAck", "ack-queue.cfg", None),
+    ("DeferredAck", "ack-ignore-peer.cfg", "Invariant QueueMatches is violated"),
     ("RepairPacing", "pace-positive.cfg", None),
     ("RepairPacing", "pace-negative.cfg", "Invariant BoundedWait is violated"),
     ("RouteFeasibility", "route-safety.cfg", None),
@@ -87,7 +89,9 @@ def main():
                   model_sha256=hashlib.sha256((ROOT / "formal/RouteFeasibility.tla").read_bytes()).hexdigest(),
                   delta_model_sha256=hashlib.sha256((ROOT / "formal/RouteDelta.tla").read_bytes()).hexdigest(),
                   pacing_model_sha256=hashlib.sha256((ROOT / "formal/RepairPacing.tla").read_bytes()).hexdigest(),
-                  scope="RepairPacing: 1 sender, 3 IDs, arbitrary due-set changes between scheduling opportunities. "
+                  ack_model_sha256=hashlib.sha256((ROOT / "formal/DeferredAck.tla").read_bytes()).hexdigest(),
+                  scope="DeferredAck: 2 peers, 2 IDs, capacity 2, 2 ticks lifetime, clock modulo 4. "
+                        "RepairPacing: 1 sender, 3 IDs, arbitrary due-set changes between scheduling opportunities. "
                         "RouteFeasibility: 3 nodes, 1 destination, 2 generations, 2 messages, 1 restart. "
                         "RouteDelta: 1 link, 2 records, 2 messages, 1 restart, 3 changes for safety "
                         "or 2 for conditional recovery.",
